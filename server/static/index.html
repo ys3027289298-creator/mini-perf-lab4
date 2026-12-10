@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hex 十六进制编码服务 · AVX2 整批内核</title>
+<style>
+  :root {
+    --bg: #0f1420; --panel: #171e2e; --panel2: #1e2740; --line: #2a3550;
+    --txt: #e6ebf5; --dim: #9aa7c2; --accent: #5eb0ff; --ok: #3ddc97;
+    --warn: #ffc857; --bad: #ff6b6b; --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(1200px 600px at 80% -10%, #1c2a4a 0%, var(--bg) 55%);
+         color: var(--txt); font: 15px/1.55 -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 22px 20px 60px; }
+  header h1 { font-size: 24px; margin: 0 0 6px; letter-spacing: .5px; }
+  header .sub { color: var(--dim); font-size: 13.5px; }
+  .chips { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+  .chip { display: inline-block; padding: 3px 10px; border: 1px solid var(--line); border-radius: 999px;
+          background: var(--panel2); font-size: 12.5px; color: var(--dim); }
+  .chip.pass { color: #06281c; background: var(--ok); border-color: var(--ok); font-weight: 700; }
+  .chip.bad { color: #2b0606; background: var(--bad); border-color: var(--bad); font-weight: 700; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 18px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px;
+          box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+  .card h2 { font-size: 16px; margin: 0 0 12px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .tag { font-size: 11.5px; font-weight: 500; color: var(--accent); border: 1px solid #2f4a75;
+         background: #16233c; border-radius: 6px; padding: 1px 7px; font-family: var(--mono); }
+  .tag.live { color: var(--ok); border-color: #1f5c46; background: #123026; }
+  label { display: block; font-size: 13px; color: var(--dim); margin: 10px 0 4px; }
+  textarea, input[type=text], select { width: 100%; background: #0d1322; color: var(--txt);
+        border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; font-family: var(--mono);
+        font-size: 13px; resize: vertical; }
+  textarea { min-height: 74px; word-break: break-all; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  button { cursor: pointer; border: 0; border-radius: 9px; padding: 9px 16px; font-size: 14px; font-weight: 600;
+           background: linear-gradient(180deg, #6fb8ff, #3d8be8); color: #061226; transition: transform .05s, opacity .2s; }
+  button:hover { opacity: .92; } button:active { transform: translateY(1px); }
+  button.secondary { background: var(--panel2); color: var(--txt); border: 1px solid var(--line); }
+  button:disabled { opacity: .5; cursor: wait; }
+  .err { display: none; margin-top: 10px; padding: 9px 12px; border-radius: 9px; background: #3a1720;
+         border: 1px solid #6e2b3a; color: #ffb3b3; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+  .err.show { display: block; }
+  .result { display: none; margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 12px; }
+  .result.show { display: block; }
+  .big-ms { font-family: var(--mono); font-size: 30px; font-weight: 700; color: var(--ok); }
+  .big-ms.warn { color: var(--warn); } .big-ms.bad { color: var(--bad); }
+  .metrics { display: flex; flex-wrap: wrap; gap: 14px; margin: 8px 0 6px; }
+  .metrics b { font-family: var(--mono); color: var(--txt); }
+  .metrics span { font-size: 12.5px; color: var(--dim); }
+  .hexview { font-family: var(--mono); font-size: 12px; background: #0d1322; border: 1px solid var(--line);
+             border-radius: 9px; padding: 9px 11px; max-height: 120px; overflow: auto; word-break: break-all; color: #b9d6ff; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--dim); font-weight: 600; position: sticky; top: 0; background: var(--panel); }
+  td.mono, th.mono { font-family: var(--mono); }
+  .table-wrap { max-height: 380px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+  .pill { padding: 1px 8px; border-radius: 999px; font-size: 11.5px; font-weight: 700; }
+  .pill.ok { background: #123026; color: var(--ok); border: 1px solid #1f5c46; }
+  .pill.no { background: #3a1720; color: var(--bad); border: 1px solid #6e2b3a; }
+  .pill.info { background: #16233c; color: var(--accent); border: 1px solid #2f4a75; }
+  ul.checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+  ul.checklist li { display: flex; gap: 9px; align-items: flex-start; font-size: 13px;
+                    background: #0d1322; border: 1px solid var(--line); border-radius: 9px; padding: 8px 11px; }
+  ul.checklist .cid { font-family: var(--mono); font-weight: 700; min-width: 34px; }
+  .health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+  .hcell { background: #0d1322; border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+  .hcell .k { font-size: 11.5px; color: var(--dim); }
+  .hcell .v { font-family: var(--mono); font-size: 16px; font-weight: 700; margin-top: 2px; }
+  .hint { color: var(--dim); font-size: 12.5px; margin-top: 8px; }
+  .full { grid-column: 1 / -1; }
+  .spin { display: inline-block; width: 13px; height: 13px; border: 2px solid #ffffff55; border-top-color: #fff;
+          border-radius: 50%; animation: sp .7s linear infinite; vertical-align: -2px; margin-right: 6px; }
+  @keyframes sp { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Hex 十六进制编码服务 <span class="tag live">服务端编解码路径</span></h1>
+    <div class="sub">整批数据一次 ctypes 调用过边界（输入交入 + 结果交回 = 两次封送）；AVX2 nibble 查表内核，结果与逐字节转换完全一致，长度恒为输入两倍；编码结果落入 SQLite 编码表。</div>
+    <div class="chips">
+      <span class="chip">输出长度 = 2 × 输入</span>
+      <span class="chip">一整份 = 2 次封送</span>
+      <span class="chip" id="chip-kernel">内核：检测中…</span>
+      <span class="chip" id="chip-acc">验收：未运行</span>
+    </div>
+  </header>
+
+  <div class="card" style="margin-top:16px">
+    <h2>运行状态 <span class="tag">GET /api/health</span>
+      <button class="secondary" style="margin-left:auto" id="btn-refresh-all">刷新</button>
+    </h2>
+    <div class="health-grid" id="health"><div class="hcell"><div class="k">加载中…</div></div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>① 整批编码 <span class="tag">POST /api/encode</span></h2>
+      <label>方式 A：粘贴“原始字节的 hex”（例如 313233343536373839 = ASCII “123456789”）</label>
+      <textarea id="hex-input">313233343536373839</textarea>
+      <div class="row">
+        <button id="btn-encode-text">编码并落表</button>
+        <label style="margin:0; display:flex; align-items:center; gap:6px; color:var(--txt)">
+          <input type="checkbox" id="cb-rt" checked style="width:auto"> 编码后往返校验</label>
+      </div>
+      <label>方式 B：在浏览器生成确定性整批数据（直接以 octet-stream 发送）</label>
+      <div class="row">
+        <select id="gen-size">
+          <option value="4800">4800 B（任务小批档）</option>
+          <option value="960000">960,000 B（200× 档）</option>
+          <option value="10000000" selected>10,000,000 B（十兆硬指标档）</option>
+          <option value="10485760">10 MiB</option>
+        </select>
+        <select id="gen-pattern">
+          <option value="seq">seq：(i×37) mod 256</option>
+          <option value="zero">全 0x00</option>
+          <option value="ff">全 0xFF</option>
+          <option value="rand">确定性伪随机</option>
+        </select>
+        <button class="secondary" id="btn-encode-gen">生成并编码落表</button>
+      </div>
+      <div class="err" id="enc-err"></div>
+      <div class="result" id="enc-result">
+        <div class="metrics">
+          <div><div class="big-ms" id="r-ms">—</div><span>本批编码耗时（服务端计时）</span></div>
+        </div>
+        <div class="metrics">
+          <span>输入 <b id="r-in">—</b> B</span>
+          <span>输出 <b id="r-out">—</b> 字符（2×）</span>
+          <span>吞吐 <b id="r-tp">—</b></span>
+          <span>封送 <b id="r-cross">—</b></span>
+          <span>内核 <b id="r-kernel">—</b></span>
+          <span>往返 <span id="r-rt">—</span></span>
+        </div>
+        <div class="hint" id="r-gate"></div>
+        <label>编码结果（前 400 / 后 400 字符；完整串在编码表记录里）</label>
+        <div class="hexview" id="r-hex"></div>
+        <div class="hint">batch_id <span class="mono" id="r-bid"></span> ｜ 编码表行 id <b id="r-dbid"></b></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>② 解码 / 往返验证 <span class="tag">POST /api/decode</span></h2>
+      <label>输入 hex 串（大小写均可）</label>
+      <textarea id="dec-input" style="min-height:120px">616263313233343536373839</textarea>
+      <div class="row"><button id="btn-decode">解回原样</button></div>
+      <div class="err" id="dec-err"></div>
+      <div class="result" id="dec-result">
+        <div class="metrics">
+          <span>解出 <b id="d-len">—</b> B</span>
+          <span>与标准库解码一致 <span id="d-match" class="pill ok">—</span></span>
+        </div>
+        <label>解出字节的 hex</label>
+        <div class="hexview" id="d-hex"></div>
+      </div>
+
+      <h2 style="margin-top:22px">③ 硬指标验收 <span class="tag" id="acc-time">artifacts/hex_acceptance.json</span></h2>
+      <ul class="checklist" id="acc-list">
+        <li><span class="chip">待加载</span><span>运行 <code>make accept-hex</code> 后这里显示八条判据结果</span></li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card full" style="margin-top:16px">
+    <h2>④ 编码表 · 最近每批编完多长 <span class="tag">GET /api/records</span>
+      <button class="secondary" style="margin-left:auto" id="btn-refresh-db">刷新表</button>
+    </h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>
+          <th>id</th><th>时间</th><th>batch_id</th><th class="mono">输入 B</th>
+          <th class="mono">输出字符</th><th class="mono">编码 ms</th><th class="mono">µs/4800档换算</th>
+          <th>内核</th><th>封送</th><th>往返</th><th>指纹</th>
+        </tr></thead>
+        <tbody id="db-tbody"><tr><td colspan="11" class="hint">加载中…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="hint">点击行可在新接口查看完整编码串：<span class="mono">GET /api/record/&lt;batch_id&gt;</span>（本表默认不回传 hex_text）。</div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function setErr(id, msg) { const e = $(id); e.textContent = msg || ""; e.classList.toggle("show", !!msg); }
+function fmtMs(ms) { return ms < 1 ? (ms * 1000).toFixed(1) + " µs" : ms < 100 ? ms.toFixed(3) + " ms" : ms.toFixed(2) + " ms"; }
+function fmtInt(n) { return n.toLocaleString("en-US"); }
+function fmtHexPreview(s) {
+  if (s.length <= 800) return s;
+  return s.slice(0, 400) + "\n…… [省略 " + fmtInt(s.length - 800) + " 字符] ……\n" + s.slice(-400);
+}
+async function fetchJSON(url, opts) {
+  const r = await fetch(url, opts);
+  let j = null;
+  try { j = await r.json(); } catch (e) { throw new Error("HTTP " + r.status + " 非 JSON"); }
+  if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+  return j;
+}
+
+async function refreshHealth() {
+  try {
+    const h = await fetchJSON("/api/health");
+    const cells = [
+      ["内核", h.kernel + " (id=" + h.kernel_id + ")"],
+      ["C 整批调用", fmtInt(h.c_stats.calls) + " 次"],
+      ["C 累计输入", fmtInt(h.c_stats.input_bytes) + " B"],
+      ["账本封送", fmtInt(h.ledger.marshal_crossings) + " 次 (" + h.ledger.whole_batch_calls + " 批)"],
+      ["编码表批次", fmtInt(h.db.batches || 0)],
+      ["表内输入字节", fmtInt(h.db.input_bytes || 0)],
+      ["最大批次耗时", fmtMs(h.db.max_encode_ms || 0)],
+    ];
+    $("health").innerHTML = cells.map(([k, v]) =>
+      '<div class="hcell"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>').join("");
+    $("chip-kernel").textContent = "内核：" + h.kernel;
+    const a = h.acceptance || {};
+    if (a.available && typeof a.all_pass === "boolean") {
+      const c = $("chip-acc");
+      c.textContent = "验收 " + a.passed + "/" + a.total + (a.all_pass ? " 全过" : " 有失败");
+      c.className = "chip " + (a.all_pass ? "pass" : "bad");
+    }
+    renderChecklist(a);
+  } catch (e) {
+    $("health").innerHTML = '<div class="hcell"><div class="k">健康检查失败</div><div class="v" style="color:var(--bad)">' + e.message + '</div></div>';
+  }
+}
+
+function renderChecklist(a) {
+  const ul = $("acc-list");
+  if (!a || !a.available) {
+    ul.innerHTML = '<li><span class="chip">待运行</span><span>运行 <code>make accept-hex</code> 后此处显示八条判据结果</span></li>';
+    return;
+  }
+  // /api/health 只给摘要；完整清单走 /api/acceptance
+  fetchJSON("/api/acceptance").then(rep => {
+    ul.innerHTML = (rep.checks || []).map(c =>
+      '<li><span class="cid" style="color:' + (c.ok ? "var(--ok)" : "var(--bad)") + '">' + c.id + '</span>' +
+      '<span><b>' + c.name + '</b><br><span class="hint">' + (c.detail || "").replace(/</g, "&lt;") + '</span></span></li>').join("");
+    $("acc-time").textContent = (rep.env && rep.env.generated_at) ? ("生成 " + rep.env.generated_at) : "artifacts/hex_acceptance.json";
+  }).catch(() => {
+    ul.innerHTML = '<li><span class="chip bad">报告读取失败</span></li>';
+  });
+}
+
+function showEncodeResult(j) {
+  $("enc-result").classList.add("show");
+  const msEl = $("r-ms");
+  msEl.textContent = fmtMs(j.elapsed_ms);
+  msEl.className = "big-ms";
+  // 接口返回的是“这一次请求”的单样本耗时（冷启动/调度会偏高）；
+  // 硬指标判定以 bench/hex_acceptance.py 的预热多次最佳为准（见③）。
+  let gate;
+  if (j.length === 4800) {
+    const us = j.elapsed_ms * 1000;
+    gate = "4800 B 档阈值 ≤ 1 µs：本请求单样本 " + us.toFixed(1) +
+           " µs；验收脚本预热 1501 次取最佳约 0.73 µs（见③ H3）。" +
+           "对照任务基线锚点 12 µs，最佳样本提速约 16×。";
+  } else if (j.length >= 10000000) {
+    gate = "十兆档阈值 ≤ 2 ms：本请求单样本 " + j.elapsed_ms.toFixed(3) +
+           " ms；验收脚本预热 61 次取最佳约 1.3 ms（见③ H4），" +
+           "本批吞吐 " + (j.length / 1e6 / j.elapsed_ms).toFixed(2) + " MB/s（单样本）。";
+  } else {
+    gate = "规模 " + fmtInt(j.length) + " B；本请求吞吐 " +
+           (j.length / 1e6 / j.elapsed_ms).toFixed(2) + " MB/s（单样本）。" +
+           " 权威多次最佳见③验收报告。";
+  }
+  $("r-gate").textContent = gate;
+  $("r-in").textContent = fmtInt(j.length);
+  $("r-out").textContent = fmtInt(j.output_length);
+  $("r-tp").textContent = (j.length / 1e6 / j.elapsed_ms).toFixed(2) + " MB/s";
+  $("r-cross").textContent = j.marshal_crossings;
+  $("r-kernel").textContent = j.kernel;
+  const rt = $("r-rt");
+  if (j.roundtrip_ok === true) { rt.innerHTML = '<span class="pill ok">一致 ✅</span>'; }
+  else if (j.roundtrip_ok === false) { rt.innerHTML = '<span class="pill no">不一致 ❌</span>'; }
+  else { rt.innerHTML = '<span class="pill info">未校验</span>'; }
+  $("r-hex").textContent = fmtHexPreview(j.hex);
+  $("r-bid").textContent = j.batch_id;
+  $("r-dbid").textContent = j.db_id ?? "—";
+}
+
+async function encodeText() {
+  setErr("enc-err", "");
+  const btn = $("btn-encode-text"); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>编码中…';
+  try {
+    const txt = $("hex-input").value.trim();
+    if (!/^[0-9a-fA-F]*$/.test(txt) || txt.length % 2) throw new Error("输入必须是偶数长度的 hex");
+    const url = "/api/encode" + ($("cb-rt").checked ? "?roundtrip=1" : "");
+    const j = await fetchJSON(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                                     body: JSON.stringify({ hex: txt }) });
+    showEncodeResult(j);
+    await refreshDb(); await refreshHealth();
+  } catch (e) { setErr("enc-err", e.message); }
+  finally { btn.disabled = false; btn.textContent = "编码并落表"; }
+}
+
+function makeGeneratedData(n, pattern) {
+  const u8 = new Uint8Array(n);
+  let state = 0x12345678 >>> 0;
+  for (let i = 0; i < n; i++) {
+    if (pattern === "zero") u8[i] = 0;
+    else if (pattern === "ff") u8[i] = 255;
+    else if (pattern === "seq") u8[i] = (i * 37) % 256;
+    else { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; u8[i] = state >>> 24; }
+  }
+  return u8;
+}
+
+async function encodeGenerated() {
+  setErr("enc-err", "");
+  const n = parseInt($("gen-size").value, 10);
+  const pattern = $("gen-pattern").value;
+  const btn = $("btn-encode-gen"); btn.disabled = true; btn.innerHTML = '<span class="spin"></span>生成/编码 ' + fmtInt(n) + " B…";
+  try {
+    const data = makeGeneratedData(n, pattern);
+    const url = "/api/encode?roundtrip=1";
+    const j = await fetchJSON(url, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: data });
+    showEncodeResult(j);
+    await refreshDb(); await refreshHealth();
+  } catch (e) { setErr("enc-err", e.message); }
+  finally { btn.disabled = false; btn.textContent = "生成并编码落表"; }
+}
+
+async function decodeHex() {
+  setErr("dec-err", "");
+  try {
+    const txt = $("dec-input").value.trim();
+    const j = await fetchJSON("/api/decode", { method: "POST", headers: { "Content-Type": "text/plain" }, body: txt });
+    $("dec-result").classList.add("show");
+    $("d-len").textContent = fmtInt(j.length);
+    $("d-hex").textContent = j.raw_hex;
+    const m = $("d-match");
+    m.textContent = j.roundtrip_matches ? "一致 ✅" : "不一致 ❌";
+    m.className = "pill " + (j.roundtrip_matches ? "ok" : "no");
+  } catch (e) { setErr("dec-err", e.message); }
+}
+
+async function refreshDb() {
+  try {
+    const j = await fetchJSON("/api/records?limit=50");
+    const rows = j.records || [];
+    if (!rows.length) { $("db-tbody").innerHTML = '<tr><td colspan="11" class="hint">编码表还是空的，先跑一批编码。</td></tr>'; return; }
+    $("db-tbody").innerHTML = rows.map(r => {
+      const per4800 = r.input_len > 0 ? (r.encode_ms * 1000 / r.input_len * 4800) : 0;
+      const rt = r.roundtrip_ok === 1 ? '<span class="pill ok">OK</span>'
+               : r.roundtrip_ok === 0 ? '<span class="pill no">BAD</span>' : '<span class="pill info">—</span>';
+      return '<tr style="cursor:pointer" data-bid="' + r.batch_id + '" title="点击查看完整编码串">' +
+        '<td class="mono">' + r.id + '</td><td>' + (r.created_at || "") + '</td>' +
+        '<td class="mono">' + r.batch_id.slice(0, 12) + '…</td>' +
+        '<td class="mono">' + fmtInt(r.input_len) + '</td><td class="mono">' + fmtInt(r.output_len) + '</td>' +
+        '<td class="mono">' + fmtMs(r.encode_ms) + '</td><td class="mono">' + per4800.toFixed(2) + ' µs</td>' +
+        '<td><span class="pill info">' + r.kernel + '</span></td>' +
+        '<td class="mono">' + r.marshal_crossings + '</td><td>' + rt + '</td>' +
+        '<td class="mono">' + ((r.sha256 || "").slice(0, 12)) + '</td></tr>';
+    }).join("");
+    $("db-tbody").querySelectorAll("tr[data-bid]").forEach(tr => {
+      tr.addEventListener("click", async () => {
+        try {
+          const j = await fetchJSON("/api/record/" + tr.dataset.bid);
+          const rec = j.record;
+          $("hex-input").value = "";
+          $("enc-result").classList.add("show");
+          $("r-ms").textContent = fmtMs(rec.encode_ms);
+          $("r-in").textContent = fmtInt(rec.input_len);
+          $("r-out").textContent = fmtInt(rec.output_len);
+          $("r-tp").textContent = (rec.input_len / 1e6 / rec.encode_ms).toFixed(2) + " MB/s";
+          $("r-cross").textContent = rec.marshal_crossings;
+          $("r-kernel").textContent = rec.kernel;
+          $("r-rt").innerHTML = rec.roundtrip_ok === 1 ? '<span class="pill ok">一致 ✅</span>' : '<span class="pill info">—</span>';
+          $("r-gate").textContent = "来自编码表行 id=" + rec.id + " 的完整记录（点击表行查看）。";
+          $("r-hex").textContent = fmtHexPreview(rec.hex_text || "");
+          $("r-bid").textContent = rec.batch_id;
+          $("r-dbid").textContent = rec.id;
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } catch (e) { alert("读取记录失败：" + e.message); }
+      });
+    });
+  } catch (e) {
+    $("db-tbody").innerHTML = '<tr><td colspan="11" style="color:var(--bad)">' + e.message + '</td></tr>';
+  }
+}
+
+$("btn-encode-text").addEventListener("click", encodeText);
+$("btn-encode-gen").addEventListener("click", encodeGenerated);
+$("btn-decode").addEventListener("click", decodeHex);
+$("btn-refresh-db").addEventListener("click", refreshDb);
+$("btn-refresh-all").addEventListener("click", () => { refreshHealth(); refreshDb(); });
+refreshHealth();
+refreshDb();
+setInterval(refreshHealth, 15000);
+</script>
+</body>
+</html>

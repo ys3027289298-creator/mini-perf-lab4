@@ -25,8 +25,15 @@ uint32_t p4_murmur_mix(uint32_t h);
 
 uint32_t p4_base64_len(size_t n);
 size_t   p4_base64_encode(const uint8_t *in, size_t n, char *out, size_t cap);
-size_t   p4_hex_encode(const uint8_t *in, size_t n, char *out, size_t cap);
+size_t p4_hex_encode(const uint8_t *in, size_t n, char *out, size_t cap);
 int      p4_hex_decode(const char *in, size_t n, uint8_t *out, size_t cap);
+
+/* ---- 十六进制整批快路径：AVX2 运行时分发，标量回退；内核不做堆分配 ---- */
+size_t p4_hex_encode_fast(const uint8_t *in, size_t n, char *out, size_t cap);
+int    p4_hex_decode_fast(const char *in, size_t n, uint8_t *out, size_t cap);
+void   p4_hex_reset_stats(void);
+void   p4_hex_stats(uint64_t *calls, uint64_t *in_bytes, uint64_t *out_bytes);
+unsigned p4_hex_kernel_kind(void); /* 0=scalar, 2=avx2（供健康检查/报告） */
 unsigned p4_gray_encode(unsigned x);
 unsigned p4_gray_decode(unsigned x);
 
