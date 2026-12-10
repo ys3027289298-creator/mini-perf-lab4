@@ -71,6 +71,8 @@ uint32_t p4_djb2_bytes(const uint8_t *p, size_t n);
 uint16_t p4_crc16(const uint8_t *p, size_t n);
 
 /* ---- 第二批：更多编码 ---- */
+/* RFC 4648 Base32，输出带标准 '=' 填充，长度恒为 (n+4)/5*8。
+ * cap 不足时返回 0 且一字节不写；cap 有富余时在末尾补 NUL。 */
 size_t p4_base32_encode(const uint8_t *in, size_t n, char *out, size_t cap);
 size_t p4_hex_upper(const uint8_t *in, size_t n, char *out, size_t cap);
 size_t p4_bin_str(uint32_t x, char *out, size_t cap);

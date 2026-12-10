@@ -348,26 +348,114 @@ uint16_t p4_crc16(const uint8_t *p, size_t n) {
     return c;
 }
 
-size_t p4_base32_encode(const uint8_t *in, size_t n, char *out, size_t cap) {
-    static const char B32[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    size_t k = 0;
-    uint32_t buf = 0;
+/* ---- Base32 (RFC 4648)：AVX2 快路径 + 标量回退，带标准 '=' 填充 ---- */
+
+static const char P4_B32[32] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+#define P4_B32_LEN(n) (((n) + 4) / 5 * 8)
+
+static inline uint64_t p4_bswap64(uint64_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_bswap64(x);
+#else
+    return ((x & 0x00000000000000FFull) << 56) | ((x & 0x000000000000FF00ull) << 40)
+         | ((x & 0x0000000000FF0000ull) << 24) | ((x & 0x00000000FF000000ull) << 8)
+         | ((x & 0x000000FF00000000ull) >> 8)  | ((x & 0x0000FF0000000000ull) >> 24)
+         | ((x & 0x00FF000000000000ull) >> 40) | ((x & 0xFF00000000000000ull) >> 56);
+#endif
+}
+
+/* 标量路径：编 n 字节（含结尾 '=' 填充），写满 P4_B32_LEN(n) 字节，返回写入长度。 */
+static size_t p4_b32_scalar(const uint8_t *in, size_t n, char *out) {
+    size_t i = 0, k = 0;
+    while (i + 8 <= n) {            /* 一次取 8 字节，消费 5 个 */
+        uint64_t v;
+        memcpy(&v, in + i, 8);
+        v = p4_bswap64(v) >> 24;    /* 低 40 位 = 5 字节大端位流 */
+        out[k++] = P4_B32[(v >> 35) & 31u];
+        out[k++] = P4_B32[(v >> 30) & 31u];
+        out[k++] = P4_B32[(v >> 25) & 31u];
+        out[k++] = P4_B32[(v >> 20) & 31u];
+        out[k++] = P4_B32[(v >> 15) & 31u];
+        out[k++] = P4_B32[(v >> 10) & 31u];
+        out[k++] = P4_B32[(v >> 5) & 31u];
+        out[k++] = P4_B32[v & 31u];
+        i += 5;
+    }
+    uint32_t acc = 0;
     unsigned bits = 0;
-    for (size_t i = 0; i < n; i++) {
-        buf = (buf << 8) | in[i];
+    for (; i < n; i++) {            /* 尾部不足 8 字节：含至多一个整组 + 残组 */
+        acc = (acc << 8) | in[i];
         bits += 8;
         while (bits >= 5) {
-            if (k + 1 >= cap) { if (cap) out[k] = 0; return k; }
-            out[k++] = B32[(buf >> (bits - 5)) & 31u];
+            out[k++] = P4_B32[(acc >> (bits - 5)) & 31u];
             bits -= 5;
         }
     }
-    if (bits) {
-        if (k + 1 >= cap) { if (cap) out[k] = 0; return k; }
-        out[k++] = B32[(buf << (5 - bits)) & 31u];
-    }
-    if (cap) out[k < cap ? k : cap - 1] = 0;
+    if (bits) out[k++] = P4_B32[(acc << (5 - bits)) & 31u];
+    while (k & 7) out[k++] = '=';
     return k;
+}
+
+#if !defined(P4_NO_AVX2) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#define P4_HAVE_AVX2 1
+
+/* AVX2 路径：每轮 20 字节 -> 32 字符。
+ * 载入后按 64 位子道摆成 5 字节大端值，拆出 4 个 10 位字段进 16 位道，
+ * 再劈成 5 位索引、pshufb 收集、unpack 恢复顺序，最后无分支翻译成 ASCII。 */
+__attribute__((target("avx2")))
+static size_t p4_b32_avx2(const uint8_t *in, size_t n, char *out) {
+    const __m256i shuf = _mm256_setr_epi8(
+        4, 3, 2, 1, 0, -128, -128, -128, 9, 8, 7, 6, 5, -128, -128, -128,
+        4, 3, 2, 1, 0, -128, -128, -128, 9, 8, 7, 6, 5, -128, -128, -128);
+    const __m256i pack = _mm256_setr_epi8(
+        0, 2, 4, 6, 8, 10, 12, 14, -128, -128, -128, -128, -128, -128, -128, -128,
+        0, 2, 4, 6, 8, 10, 12, 14, -128, -128, -128, -128, -128, -128, -128, -128);
+    const __m256i m10 = _mm256_set1_epi64x(0x03FF);  /* 整道掩码：只留低 10 位 */
+    const __m256i m5  = _mm256_set1_epi16(0x001F);
+    const __m256i c25 = _mm256_set1_epi8(25);
+    const __m256i cA  = _mm256_set1_epi8('A');
+    const __m256i c29 = _mm256_set1_epi8(0x29);   /* 'A' 与 '2'-26 的差 */
+    size_t i = 0, k = 0;
+    for (; i + 26 <= n; i += 20) {    /* 读到 i+25，消费 20 */
+        __m256i v = _mm256_inserti128_si256(
+            _mm256_castsi128_si256(_mm_loadu_si128((const __m128i *)(in + i))),
+            _mm_loadu_si128((const __m128i *)(in + i + 10)), 1);
+        v = _mm256_shuffle_epi8(v, shuf);        /* 每 64 位道：5 字节大端值 */
+        __m256i f0 = _mm256_and_si256(_mm256_srli_epi64(v, 30), m10);
+        __m256i f1 = _mm256_and_si256(_mm256_srli_epi64(v, 20), m10);
+        __m256i f2 = _mm256_and_si256(_mm256_srli_epi64(v, 10), m10);
+        __m256i f3 = _mm256_and_si256(v, m10);
+        __m256i t = _mm256_or_si256(
+            _mm256_or_si256(f0, _mm256_slli_epi64(f1, 16)),
+            _mm256_or_si256(_mm256_slli_epi64(f2, 32), _mm256_slli_epi64(f3, 48)));
+        __m256i lo5 = _mm256_and_si256(t, m5);                      /* 奇数位索引 */
+        __m256i hi5 = _mm256_and_si256(_mm256_srli_epi16(t, 5), m5);/* 偶数位索引 */
+        __m256i lo8 = _mm256_shuffle_epi8(lo5, pack);
+        __m256i hi8 = _mm256_shuffle_epi8(hi5, pack);
+        __m256i idx = _mm256_unpacklo_epi8(hi8, lo8);  /* 32 个 5 位索引，已按序 */
+        /* idx<26 -> 'A'+idx；idx>=26 -> '2'+(idx-26) = idx+0x41-0x29 */
+        __m256i adj = _mm256_and_si256(_mm256_cmpgt_epi8(idx, c25), c29);
+        _mm256_storeu_si256((__m256i *)(out + k),
+                            _mm256_sub_epi8(_mm256_add_epi8(idx, cA), adj));
+        k += 32;
+    }
+    return k + p4_b32_scalar(in + i, n - i, out + k);
+}
+#endif
+
+size_t p4_base32_encode(const uint8_t *in, size_t n, char *out, size_t cap) {
+    size_t need = P4_B32_LEN(n);
+    if (cap < need) return 0;       /* 容量不足：一字节不写 */
+#if P4_HAVE_AVX2
+    if (__builtin_cpu_supports("avx2")) p4_b32_avx2(in, n, out);
+    else p4_b32_scalar(in, n, out);
+#else
+    p4_b32_scalar(in, n, out);
+#endif
+    if (cap > need) out[need] = 0;
+    return need;
 }
 
 size_t p4_hex_upper(const uint8_t *in, size_t n, char *out, size_t cap) {
