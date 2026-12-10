@@ -25,6 +25,8 @@ _LIB.p4_adler32.argtypes = [_CP, _SZ]; _LIB.p4_adler32.restype = _U
 _LIB.p4_bitmap_count.argtypes = [_CP, _SZ]; _LIB.p4_bitmap_count.restype = _SZ
 _LIB.p4_reverse_bits.argtypes = [_U]; _LIB.p4_reverse_bits.restype = _U
 _LIB.p4_swap16.argtypes = [_U]; _LIB.p4_swap16.restype = _U
+_LIB.p4_fnv1a.argtypes = [_CP, _SZ]; _LIB.p4_fnv1a.restype = _U
+_LIB.p4_fnv1a_fast.argtypes = [_CP, _SZ]; _LIB.p4_fnv1a_fast.restype = _U
 
 
 def popcount(x): return _LIB.p4_popcount(x)
@@ -34,3 +36,5 @@ def adler32(b): return _LIB.p4_adler32(b, len(b))
 def bitmap_count(bm, nbits): return _LIB.p4_bitmap_count(bm, nbits)
 def reverse(x): return _LIB.p4_reverse_bits(x)
 def swap16(x): return _LIB.p4_swap16(x)
+def fnv1a(b): return _LIB.p4_fnv1a(b, len(b))
+def fnv1a_fast(b): return _LIB.p4_fnv1a_fast(b, len(b))

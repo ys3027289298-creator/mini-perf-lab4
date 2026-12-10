@@ -66,6 +66,7 @@ size_t p4_unpack_bits(const uint8_t *in, size_t nbits, uint8_t *out, size_t cap)
 
 /* ---- 第二批：更多校验 ---- */
 uint32_t p4_fnv1a(const uint8_t *p, size_t n);
+uint32_t p4_fnv1a_fast(const uint8_t *p, size_t n); /* 并行版，结果与 p4_fnv1a 一致 */
 uint32_t p4_murmur3_32(const uint8_t *p, size_t n, uint32_t seed);
 uint32_t p4_djb2_bytes(const uint8_t *p, size_t n);
 uint16_t p4_crc16(const uint8_t *p, size_t n);
