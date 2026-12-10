@@ -422,3 +422,113 @@ unsigned p4_popcount64(uint64_t x) {
     for (int i = 0; i < 64; i++) if (x & (1ull << i)) c++;
     return c;
 }
+
+/* ================= 字节序快路径（bswap32，序列化批量验收） =================
+ *
+ * 旧的逐条路径里，真正的单次翻转在内核里只是一条 bswap（亚纳秒~1ns），
+ * 八十八纳秒量级的“一次”花在每个值一次 Python↔ctypes 封送 + Python 循环上；
+ * 一百万个值就是一百万次封送。这里把整段缓冲区放进一次 C 调用：
+ *   - p4_bswap32_batch_words / p4_bswap32_bytes_copy 做“融合拷贝翻转”，
+ *     一遍读、一遍写，每个 4 字节组按 [3,2,1,0] 搬移；
+ *   - x86 上运行时分派 SSSE3 pshufb（一条指令翻 16 字节），否则走
+ *     memcpy 取词 + __builtin_bswap32 的展开标量路径（对齐安全、可移植）；
+ *   - 热路径不做任何堆分配，峰值占用不随长度增长；
+ *   - bswap 是对合运算，翻两次必然回到原值，0 与 0xFFFFFFFF 不变。
+ * 正确性以“逐字节搬移”参考与本文件既有的四路掩码 p4_to_le32 为基准对拍。
+ */
+
+uint32_t p4_bswap32(uint32_t x) { return p4_bswap32_kernel(x); }
+
+/* 对齐安全的标量拷贝翻转：memcpy 取词/写回，避免未对齐访问 UB；
+ * gcc/clang 对 4 字节 memcpy 直接生成单条 mov，随后一条 bswap。 */
+static void p4_bswap32_scalar_copy(const uint8_t *in, uint8_t *out, size_t bytes) {
+    size_t i = 0;
+    for (; i + 4 <= bytes; i += 4) {
+        uint32_t w;
+        memcpy(&w, in + i, sizeof(w));
+        w = p4_bswap32_kernel(w);
+        memcpy(out + i, &w, sizeof(w));
+    }
+}
+
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+#include <immintrin.h>
+
+/* 每 4 字节组内反转：[3,2,1,0, 7,6,5,4, ...]，一条 pshufb 处理 16 字节 */
+static const uint8_t p4_bswap_shuf[16] = {
+    3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12
+};
+
+__attribute__((target("ssse3")))
+static void p4_bswap32_ssse3_copy(const uint8_t *in, uint8_t *out, size_t bytes) {
+    const __m128i order = _mm_loadu_si128((const __m128i *)p4_bswap_shuf);
+    size_t i = 0;
+    for (; i + 16 <= bytes; i += 16) {
+        __m128i v = _mm_loadu_si128((const __m128i *)(in + i));
+        _mm_storeu_si128((__m128i *)(out + i), _mm_shuffle_epi8(v, order));
+    }
+    for (; i + 4 <= bytes; i += 4) {
+        uint32_t w;
+        memcpy(&w, in + i, sizeof(w));
+        w = p4_bswap32_kernel(w);
+        memcpy(out + i, &w, sizeof(w));
+    }
+}
+
+static int p4_bswap32_use_ssse3(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        __builtin_cpu_init();
+        cached = __builtin_cpu_supports("ssse3") ? 1 : 0;
+    }
+    return cached;
+}
+#else
+static int p4_bswap32_use_ssse3(void) { return 0; }
+#endif
+
+static void p4_bswap32_swap_copy(const uint8_t *in, uint8_t *out, size_t bytes) {
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+    if (p4_bswap32_use_ssse3()) {
+        p4_bswap32_ssse3_copy(in, out, bytes);
+        return;
+    }
+#endif
+    p4_bswap32_scalar_copy(in, out, bytes);
+}
+
+int p4_bswap32_fast_path(void) { return p4_bswap32_use_ssse3(); }
+
+void p4_bswap32_array_scalar(uint32_t *p, size_t n) {
+    if (p == NULL || n == 0) return;
+    if (n > SIZE_MAX / 4) return;
+    p4_bswap32_scalar_copy((const uint8_t *)p, (uint8_t *)p, n * 4);
+}
+
+void p4_bswap32_array(uint32_t *p, size_t n) {
+    if (p == NULL || n == 0) return;
+    if (n > SIZE_MAX / 4) return;
+    p4_bswap32_swap_copy((const uint8_t *)p, (uint8_t *)p, n * 4);
+}
+
+int p4_bswap32_batch_words(const uint32_t *in, size_t n, uint32_t *out) {
+    if (in == NULL || out == NULL) return -1;
+    if (n == 0) return 0;
+    if (n > SIZE_MAX / 4) return -2;
+    p4_bswap32_swap_copy((const uint8_t *)in, (uint8_t *)out, n * 4);
+    return 0;
+}
+
+int p4_bswap32_bytes_inplace(uint8_t *buf, size_t len) {
+    if (buf == NULL) return -1;
+    if (len % 4 != 0) return -2;
+    if (len != 0) p4_bswap32_swap_copy(buf, buf, len);
+    return 0;
+}
+
+int p4_bswap32_bytes_copy(const uint8_t *in, size_t len, uint8_t *out) {
+    if (in == NULL || out == NULL) return -1;
+    if (len % 4 != 0) return -2;
+    if (len != 0) p4_bswap32_swap_copy(in, out, len);
+    return 0;
+}

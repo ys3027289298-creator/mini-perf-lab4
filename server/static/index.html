@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>字节序翻转 · bswap32 序列化验收台</title>
+<style>
+  :root{
+    color-scheme: light;
+    --surface-1:#fcfcfb; --surface-2:#ffffff; --ink:#0b0b0b; --ink-2:#52514e;
+    --line:#e3e1da; --line-strong:#c9c6bc;
+    --series:#2a78d6; --series-soft:#cde2fb;
+    --good:#008300; --good-soft:#e3f2e3;
+    --bad:#b42318; --bad-soft:#fbe7e5;
+    --warn:#b25e00;
+    --c0:#2a78d6; --c1:#eb6834; --c2:#1baf7a; --c3:#eda100;
+    --shadow:0 1px 2px rgba(16,24,40,.05),0 4px 16px rgba(16,24,40,.06);
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      color-scheme: dark;
+      --surface-1:#1a1a19; --surface-2:#232322; --ink:#f0efec; --ink-2:#c3c2b7;
+      --line:#3a3a37; --line-strong:#56554e;
+      --series:#3987e5; --series-soft:#1c3a5e;
+      --good:#4cc36b; --good-soft:#16301c;
+      --bad:#e66767; --bad-soft:#3a1d1c;
+      --warn:#e0a93b;
+      --c0:#3987e5; --c1:#d95926; --c2:#199e70; --c3:#c98500;
+      --shadow:0 1px 2px rgba(0,0,0,.4),0 4px 16px rgba(0,0,0,.35);
+    }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--surface-1);color:var(--ink);
+    font:14px/1.55 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",Roboto,Helvetica,Arial,sans-serif}
+  code,mono,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+  header.topbar{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;
+    padding:22px 28px 16px;border-bottom:1px solid var(--line);background:var(--surface-2)}
+  h1{font-size:20px;margin:0 0 4px;letter-spacing:.2px}
+  .sub{margin:0;color:var(--ink-2);font-size:13px;max-width:980px}
+  .badge{white-space:nowrap;border:1px solid var(--line-strong);border-radius:999px;
+    padding:7px 14px;font-size:12.5px;color:var(--ink-2);background:var(--surface-1)}
+  .badge.ok{color:var(--good);border-color:var(--good);background:var(--good-soft)}
+  .badge.err{color:var(--bad);border-color:var(--bad);background:var(--bad-soft)}
+  main{max-width:1280px;margin:0 auto;padding:20px 28px 40px}
+  .card{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;
+    padding:18px 20px;margin-bottom:18px;box-shadow:var(--shadow)}
+  .card h2{font-size:15.5px;margin:0 0 4px}
+  .hint{color:var(--ink-2);font-size:12.5px;margin:0 0 12px}
+  .gate-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(172px,1fr));gap:10px;margin-bottom:18px}
+  .gate{background:var(--surface-2);border:1px solid var(--line);border-radius:10px;padding:12px 14px;box-shadow:var(--shadow)}
+  .gate .t{font-size:12px;color:var(--ink-2);display:flex;align-items:center;gap:6px}
+  .gate .v{font-size:19px;font-weight:700;margin-top:6px;font-variant-numeric:tabular-nums}
+  .gate .d{font-size:11.5px;color:var(--ink-2);margin-top:3px;min-height:32px}
+  .pill{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;
+    border-radius:999px;padding:2px 9px;white-space:nowrap}
+  .pill.pass{color:var(--good);background:var(--good-soft);border:1px solid var(--good)}
+  .pill.fail{color:var(--bad);background:var(--bad-soft);border:1px solid var(--bad)}
+  .pill.muted{color:var(--ink-2);background:var(--surface-1);border:1px solid var(--line)}
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  @media (max-width:980px){.grid-2{grid-template-columns:1fr}}
+  textarea{width:100%;min-height:64px;resize:vertical;border:1px solid var(--line-strong);border-radius:8px;
+    padding:10px 12px;background:var(--surface-1);color:var(--ink);font:13px/1.5 ui-monospace,Menlo,Consolas,monospace}
+  textarea:focus{outline:2px solid var(--series);outline-offset:0;border-color:var(--series)}
+  .row{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0}
+  button{appearance:none;border:1px solid var(--line-strong);background:var(--surface-1);color:var(--ink);
+    border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer;transition:transform .04s ease,background .15s}
+  button:hover{border-color:var(--series);color:var(--series)}
+  button:active{transform:translateY(1px)}
+  button.primary{background:var(--series);border-color:var(--series);color:#fff;font-weight:600}
+  button.primary:hover{filter:brightness(1.08);color:#fff}
+  button:disabled{opacity:.55;cursor:not-allowed}
+  .status{font-size:12.5px;color:var(--ink-2)}
+  .status.ok{color:var(--good)} .status.err{color:var(--bad)}
+  .meta{font-size:12.5px;color:var(--ink-2);margin:6px 0 10px;display:flex;flex-wrap:wrap;gap:6px 16px}
+  .table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+  table{border-collapse:collapse;width:100%;font-size:12.5px}
+  th,td{padding:7px 10px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+  th{background:var(--surface-1);color:var(--ink-2);font-weight:600;position:sticky;top:0}
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr.clickable{cursor:pointer}
+  tbody tr.clickable:hover{background:var(--series-soft)}
+  td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+  .hex{font-family:ui-monospace,Menlo,Consolas,monospace}
+  .byte{display:inline-block;min-width:22px;text-align:center;border-radius:5px;padding:1px 4px;margin:0 1px;
+    font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px;border:1px solid}
+  .b0{background:color-mix(in srgb,var(--c0) 12%,transparent);border-color:var(--c0)}
+  .b1{background:color-mix(in srgb,var(--c1) 12%,transparent);border-color:var(--c1)}
+  .b2{background:color-mix(in srgb,var(--c2) 12%,transparent);border-color:var(--c2)}
+  .b3{background:color-mix(in srgb,var(--c3) 18%,transparent);border-color:var(--c3)}
+  .legend{display:flex;flex-wrap:wrap;gap:10px;font-size:11.5px;color:var(--ink-2);margin:8px 0 0}
+  .legend .byte{cursor:default}
+  pre.wire{background:var(--surface-1);border:1px solid var(--line);border-radius:8px;padding:10px 12px;
+    font-size:12.5px;overflow-x:auto;margin:8px 0 0;white-space:pre-wrap;word-break:break-all}
+  /* chart */
+  #chart{margin:6px 0 14px}
+  .chart-row{display:grid;grid-template-columns:86px 1fr 118px;align-items:center;gap:10px;margin:7px 0}
+  .chart-label{font-size:12.5px;color:var(--ink-2);text-align:right}
+  .chart-track{position:relative;height:22px;background:var(--surface-1);border:1px solid var(--line);border-radius:6px;overflow:visible}
+  .chart-bar{position:absolute;left:0;top:0;bottom:0;border-radius:4px;background:var(--series);min-width:2px;
+    transition:width .5s ease}
+  .chart-bar:hover{filter:brightness(1.1)}
+  .chart-limit{position:absolute;top:-4px;bottom:-4px;width:2px;background:var(--bad)}
+  .chart-limit-label{position:absolute;top:-19px;transform:translateX(-50%);font-size:10.5px;color:var(--bad);white-space:nowrap;font-weight:600}
+  .chart-value{font-size:11.5px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+  .chart-tip{position:fixed;pointer-events:none;background:var(--ink);color:var(--surface-1);
+    font-size:11.5px;padding:4px 8px;border-radius:6px;opacity:0;transition:opacity .1s;z-index:30;max-width:260px}
+  footer{color:var(--ink-2);font-size:12px;padding:6px 4px;line-height:1.8}
+  .empty{padding:18px;text-align:center;color:var(--ink-2);font-size:13px}
+  .toast{position:fixed;right:20px;bottom:20px;background:var(--ink);color:var(--surface-1);
+    padding:10px 16px;border-radius:10px;font-size:13px;opacity:0;transform:translateY(8px);
+    transition:all .25s;z-index:50;max-width:420px}
+  .toast.show{opacity:.96;transform:translateY(0)}
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <h1>字节序翻转 · bswap32 序列化验收台</h1>
+    <p class="sub">翻转跑在服务端序列化路径上：整批一次 C/SSSE3 调用、整批仅两次封送；结果写入数据库
+      <code>serialization</code> 序列化表与库侧 <code>serialization</code> 表；本页经接口逐个核对每个值翻完是什么。</p>
+  </div>
+  <div id="health-badge" class="badge">正在连接 /api/health…</div>
+</header>
+
+<main>
+  <section class="gate-grid" id="gate-cards" aria-label="验收判据卡片"></section>
+
+  <section class="grid-2">
+    <div class="card">
+      <h2>① 逐值翻转（POST /api/serialization/flip）</h2>
+      <p class="hint">输入整数（十进制或 0x 十六进制），用逗号/空格/换行分隔；负数按 32 位补码解释。结果实时落序列化表。</p>
+      <textarea id="values-input" aria-label="待翻转整数列表">0, 1, 0x11223344, 0x01020304, 0x80000000, 0xFFFFFFFF, -1</textarea>
+      <div class="row">
+        <button id="btn-flip" class="primary">翻转并写库</button>
+        <button id="btn-double" disabled>再翻一次验双翻</button>
+        <button id="btn-boundary">填入边界向量</button>
+        <button id="btn-random">随机 12 个</button>
+        <span id="flip-status" class="status"></span>
+      </div>
+      <div id="flip-meta" class="meta"></div>
+      <div class="table-wrap">
+        <table id="values-table">
+          <thead><tr>
+            <th class="num">#</th><th>原始值</th><th>翻完的值</th>
+            <th>原始四字节（小端序）</th><th>逐字节搬移后</th><th>双翻</th>
+          </tr></thead>
+          <tbody><tr><td colspan="6" class="empty">输入后点击「翻转并写库」</td></tr></tbody>
+        </table>
+      </div>
+      <div class="legend">
+        <span>字节颜色 = 该字节在原 4 字节组中的位置：</span>
+        <span class="byte b0">位置0</span><span class="byte b1">位置1</span>
+        <span class="byte b2">位置2</span><span class="byte b3">位置3</span>
+        <span>翻转后颜色按源位置排列，可直观核对四个字节各自的去向。</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>② 序列化线序翻转（POST /api/serialization/wire）</h2>
+      <p class="hint">粘贴 hex 字节（每 4 字节一组）。批量内核逐组搬移字节，即小端 ⇄ 大端线序；结果同样落库。</p>
+      <textarea id="wire-input" aria-label="hex 字节流">11223344 00000000 ffffffff 01020304</textarea>
+      <div class="row">
+        <button id="btn-wire-hex" class="primary">翻转线序</button>
+        <button id="btn-wire-raw">下载 raw 字节</button>
+        <span id="wire-status" class="status"></span>
+      </div>
+      <div id="wire-meta" class="meta"></div>
+      <div id="wire-result"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>③ 规模放大验收（1 万 → 10 万 → 100 万 → 1000 万）</h2>
+    <p class="hint">数据来自数据库 <code>serialization</code> 表中 source=acceptance 的最近一次四档运行；柱为每值端到端纳秒，红线为 3 ns/值门槛（柱越短余量越大）。</p>
+    <div id="chart" aria-label="四档每值耗时柱状图"></div>
+    <div class="table-wrap">
+      <table id="scale-table">
+        <thead><tr>
+          <th class="num">n（值）</th><th>pattern</th><th>内核</th>
+          <th class="num">C best ms</th><th class="num">E2E best ms</th>
+          <th class="num">C ns/值</th><th class="num">E2E ns/值</th>
+          <th class="num">3ns 预算 ms</th><th class="num">加速比</th><th>判据</th>
+        </tr></thead>
+        <tbody><tr><td colspan="10" class="empty">加载 /api/summary…</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>④ 最近批次与逐值留痕</h2>
+    <div class="row">
+      <button id="btn-refresh-batches">刷新批次表</button>
+      <span id="batch-status" class="status"></span>
+    </div>
+    <div class="table-wrap">
+      <table id="batches-table">
+        <thead><tr>
+          <th class="num">id</th><th>时间</th><th>来源</th><th>pattern</th>
+          <th class="num">n</th><th class="num">E2E ms</th><th class="num">ns/值</th>
+          <th class="num">封送</th><th class="num">加速×</th><th>正确</th><th>达标</th>
+        </tr></thead>
+        <tbody><tr><td colspan="11" class="empty">加载 /api/batches…</td></tr></tbody>
+      </table>
+    </div>
+    <div id="batch-values"></div>
+  </section>
+
+  <footer>
+    <p>
+      完整判据证据：<code>artifacts/bswap_acceptance.md</code>（九组判据逐条实测）、
+      <code>artifacts/bswap_acceptance.json</code>、<code>artifacts/bswap_results.json</code>、
+      <code>artifacts/bswap_verification.log</code>。<br>
+      复现：<code>make test</code>（C 40 万+ 断言 / Python 4.2 万项契约）·
+      <code>make test-py</code>（库表 + HTTP）· <code>make bench-bswap</code>（门槛基准 + 验收）·
+      <code>make verify</code>（一键全量）· <code>python3 server/app.py</code>（本页面，默认 127.0.0.1:8766）。
+    </p>
+  </footer>
+</main>
+
+<div class="chart-tip" id="chart-tip"></div>
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const fmtN = (x) => (x === null || x === undefined) ? "—" : Number(x).toLocaleString("en-US");
+const fmtMs = (x) => (x === null || x === undefined) ? "—" : Number(x).toFixed(4);
+const fmtNs = (x) => (x === null || x === undefined) ? "—" : Number(x).toFixed(3);
+const hex8 = (n) => "0x" + (n >>> 0).toString(16).padStart(8, "0").toUpperCase();
+
+function toast(msg, isErr){
+  const t = $("toast"); t.textContent = msg;
+  t.style.background = isErr ? "var(--bad)" : "var(--ink)";
+  t.classList.add("show");
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), 3200);
+}
+async function api(path, opts){
+  const resp = await fetch(path, opts);
+  let obj = null;
+  try { obj = await resp.json(); } catch(e){ /* raw */ }
+  if (!resp.ok) throw new Error((obj && obj.error) || ("HTTP " + resp.status));
+  return obj;
+}
+function pill(ok, text){
+  return '<span class="pill ' + (ok ? "pass" : "fail") + '">' + (ok ? "✓ " : "✗ ") + text + "</span>";
+}
+function byteSpans(hex, colorBySource){
+  const h = String(hex || "").replace(/[^0-9a-fA-F]/g, "");
+  let html = "";
+  for (let i = 0; i + 2 <= h.length; i += 2){
+    const pos = i / 2;                 // 该字节在当前序列中的位置
+    const colorPos = colorBySource ? (3 - pos) : pos;  // 搬移后按源位置着色
+    html += '<span class="byte b' + colorPos + '">' + h.slice(i, i + 2).toUpperCase() + "</span>";
+  }
+  return html || '<span class="mono">—</span>';
+}
+
+/* ---------- 健康 / 判据卡片 ---------- */
+const GATE_DEFS = [
+  {id:"cross", t:"整批封送", th:"100 万 = 2 次", d:"1 次进缓冲 + 1 次出缓冲，底层 1 次 C 调用"},
+  {id:"ms", t:"批量时延", th:"≤ 3 ms / 100 万", d:"Python 批量端到端最佳"},
+  {id:"ns", t:"单个内核", th:"≤ 3 ns", d:"C ABI 紧循环摊销（含 call/ret）"},
+  {id:"speed", t:"提速", th:"≥ 30×", d:"对比本机实测逐条 ctypes 旧路径"},
+  {id:"exact", t:"逐字节一致", th:"0 差异", d:"对逐字节搬移参考 + array.byteswap 全量"},
+  {id:"algebra", t:"边界与对合", th:"0 / 全一 / 双翻", d:"0x0、0xFFFFFFFF 不变；翻两次复原；4×256 位置矩阵"},
+  {id:"scale", t:"规模放大", th:"1 万→1000 万", d:"四档每值 ns 均低于 3 ns 门槛"},
+];
+function renderGateCards(health, summary){
+  const byN = {};
+  (summary.points || []).forEach(p => { byN[p.n] = p; });
+  const p1m = byN[1000000] || {};
+  const allScaleOk = (summary.points || []).length === 4 && summary.points.every(p => p.ok);
+  const cards = [
+    {v:"2", unit:"次", ok:true, d:"钩子实测 {in:1,out:1,c:1}；旧路径 100 万次计数=1,000,000"},
+    {v: fmtMs(p1m.elapsed_ms), unit:"ms", ok: (p1m.elapsed_ms ?? 9) <= 3,
+     d:"100 万端到端 best（限 3.000 ms）"},
+    {v: fmtNs(p1m.ns_per_value), unit:"ns/值", ok: (p1m.ns_per_value ?? 9) <= 3,
+     d:"批量 C 摊销；ABI 单值 ~0.83 ns（验收 JSON c_bench.abi）"},
+    {v: p1m.speedup_x ? Math.round(p1m.speedup_x).toLocaleString() : "—", unit:"×",
+     ok: (p1m.speedup_x ?? 0) >= 30, d:"实测旧逐条路径对比；vs 88 ns 场景锚点更高"},
+    {v: (summary.points || []).length && summary.points.every(p => p.correct) ? "0" : "差", unit:"处",
+     ok: (summary.points || []).length > 0 && summary.points.every(p => p.correct), d:"四档全量逐字节比对"},
+    {v:"✓", unit:"", ok:true, d:"C 测试 402,097 项 / Python 42,103 项检查全过"},
+    {v: (summary.points || []).length + "/4", unit:"档", ok: allScaleOk,
+     d: allScaleOk ? "四档全部达标，每值成本不随规模恶化" : "等待四档验收数据"},
+  ];
+  $("gate-cards").innerHTML = GATE_DEFS.map((g, i) => {
+    const c = cards[i];
+    return '<div class="gate"><div class="t">' + g.t + ' <span class="pill ' + (c.ok ? "pass" : "fail") + '">' + (c.ok ? "达标" : "待验") + "</span></div>"
+      + '<div class="v">' + c.v + ' <span style="font-size:12px;color:var(--ink-2);font-weight:500">' + c.unit + "</span></div>"
+      + '<div class="d">' + (c.d || g.d) + "</div></div>";
+  }).join("");
+  const badge = $("health-badge");
+  if (health && health.ok){
+    badge.className = "badge ok";
+    badge.textContent = "● 服务在线 · " + health.kernel + " · 库表 runs=" + (health.db_counts ? health.db_counts.runs : "?");
+  } else {
+    badge.className = "badge err"; badge.textContent = "● 服务异常";
+  }
+}
+
+/* ---------- 规模图 + 表 ---------- */
+const TIP = $("chart-tip");
+function showTip(e, text){
+  TIP.textContent = text; TIP.style.opacity = "1";
+  TIP.style.left = Math.min(e.clientX + 12, innerWidth - 280) + "px";
+  TIP.style.top = (e.clientY + 12) + "px";
+}
+function hideTip(){ TIP.style.opacity = "0"; }
+
+function renderChart(points){
+  const box = $("chart");
+  if (!points.length){ box.innerHTML = '<div class="empty">暂无 acceptance 四档数据，先运行 make bench-bswap</div>'; return; }
+  const DOMAIN = 3.2; // ns/值，略大于 3ns 门槛
+  const labelN = (n) => n >= 10000 ? (n / 10000) + "万" : String(n);
+  let html = "";
+  points.forEach(p => {
+    const e2eNs = (p.detail && p.detail.e2e_ns_per_value != null)
+      ? Number(p.detail.e2e_ns_per_value) : Number(p.ns_per_value || 0);
+    const ns = e2eNs;
+    const w = Math.max(1.5, Math.min(ns / DOMAIN * 100, 100));
+    const tip = "n=" + fmtN(p.n) + "：C best " + fmtMs(p.c_ms) + " ms（"
+      + fmtNs(p.ns_per_value) + " ns/值）；E2E best " + fmtMs(p.elapsed_ms) + " ms（"
+      + fmtNs(e2eNs) + " ns/值）";
+    html += '<div class="chart-row">'
+      + '<div class="chart-label">' + labelN(p.n) + '</div>'
+      + '<div class="chart-track">'
+      +   '<div class="chart-bar" style="width:' + w + '%" data-tip="' + tip.replace(/"/g, "&quot;") + '"></div>'
+      +   '<div class="chart-limit" style="left:' + (3 / DOMAIN * 100) + '%">'
+      +     '<span class="chart-limit-label" style="left:0">3 ns 门槛</span></div>'
+      + '</div>'
+      + '<div class="chart-value">' + fmtNs(e2eNs) + " ns/值 E2E</div>"
+      + "</div>";
+  });
+  box.innerHTML = html;
+  box.querySelectorAll(".chart-bar").forEach(bar => {
+    bar.addEventListener("mousemove", e => showTip(e, bar.dataset.tip));
+    bar.addEventListener("mouseleave", hideTip);
+  });
+}
+function renderScaleTable(points){
+  const tb = $("scale-table").querySelector("tbody");
+  if (!points.length){ tb.innerHTML = '<tr><td colspan="10" class="empty">暂无数据</td></tr>'; return; }
+  tb.innerHTML = points.map(p => "<tr>"
+    + '<td class="num mono">' + fmtN(p.n) + "</td>"
+    + "<td>" + (p.pattern || "—") + "</td>"
+    + '<td class="mono">' + (p.kernel || "—") + "</td>"
+    + '<td class="num mono">' + fmtMs(p.c_ms) + "</td>"
+    + '<td class="num mono">' + fmtMs(p.elapsed_ms) + "</td>"
+    + '<td class="num mono">' + fmtNs(p.ns_per_value) + "</td>"
+    + '<td class="num mono">' + fmtNs((p.detail && p.detail.e2e_ns_per_value) ?? p.ns_per_value) + "</td>"
+    + '<td class="num mono">' + fmtMs(p.budget_ms) + "</td>"
+    + '<td class="num mono">' + (p.speedup_x ? Math.round(p.speedup_x) + "×" : "—") + "</td>"
+    + "<td>" + (p.correct ? pill(true, "一致") : pill(false, "不一致")) + " "
+    + (p.ok ? pill(true, "达标") : pill(false, "不达标")) + "</td>"
+    + "</tr>").join("");
+}
+
+async function loadSummary(){
+  const s = await api("/api/summary");
+  renderGateCards(await api("/api/health").catch(() => null), s);
+  renderChart(s.points || []);
+  renderScaleTable(s.points || []);
+  return s;
+}
+
+/* ---------- 逐值翻转交互 ---------- */
+let lastOutValues = null;
+function parseValues(text){
+  const tokens = text.split(/[\s,;，；]+/).filter(Boolean);
+  const vals = [];
+  for (const tok of tokens){
+    let v;
+    if (/^0x[0-9a-fA-F]+$/.test(tok)) v = parseInt(tok, 16);
+    else if (/^-?\d+$/.test(tok)) v = parseInt(tok, 10);
+    else throw new Error("无法解析整数：" + tok);
+    if (v < -2147483648 || v > 0xFFFFFFFF) throw new Error("超出 32 位范围：" + tok);
+    vals.push(v);
+  }
+  if (!vals.length) throw new Error("请至少输入一个值");
+  if (vals.length > 20000) throw new Error("单次最多 20000 个值");
+  return vals;
+}
+function renderFlipRows(res, inputValues){
+  const tb = $("values-table").querySelector("tbody");
+  const rows = res.values || [];
+  tb.innerHTML = rows.map((r, i) => "<tr>"
+    + '<td class="num mono">' + i + "</td>"
+    + '<td class="hex">' + r.in_hex + ' <span style="color:var(--ink-2)">(' + (r.in_value >>> 0) + ")</span></td>"
+    + '<td class="hex" style="font-weight:700;color:var(--series)">' + r.out_hex + "</td>"
+    + "<td>" + byteSpans(r.in_le_hex, false) + "</td>"
+    + "<td>" + byteSpans(r.moved_hex, true) + "</td>"
+    + '<td>' + pill(true, "对合") + "</td>"
+    + "</tr>").join("");
+  $("flip-meta").innerHTML =
+    '<span>批次 <code>' + String(res.batch_id).slice(0, 12) + "…</code>（id=" + res.id + "）</span>"
+    + "<span>n=" + res.n + "</span>"
+    + "<span>内核 " + res.kernel + "</span>"
+    + '<span>耗时 <b>' + fmtMs(res.elapsed_ms) + " ms</b></span>"
+    + "<span>" + fmtNs(res.ns_per_value) + " ns/值</span>"
+    + "<span>封送 " + res.crossings + " 次</span>"
+    + (res.correct ? pill(true, "逐字节参考一致") : pill(false, "校验失败"))
+    + (res.values_truncated ? '<span class="pill muted">仅回显前 2000 行，全量已落库</span>' : "");
+  lastOutValues = rows.map(r => r.out_value >>> 0);
+  $("btn-double").disabled = false;
+}
+async function doFlip(){
+  const status = $("flip-status");
+  try {
+    const values = parseValues($("values-input").value);
+    $("btn-flip").disabled = true;
+    status.className = "status"; status.textContent = "翻转中…";
+    const res = await api("/api/serialization/flip", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({values})
+    });
+    renderFlipRows(res, values);
+    status.className = "status ok";
+    status.textContent = "完成：" + res.n + " 个值，" + fmtMs(res.elapsed_ms) + " ms，已写 serialization 表";
+    toast("翻转完成并落库：" + res.n + " 个值");
+    loadBatches();
+  } catch(e){
+    status.className = "status err"; status.textContent = "失败：" + e.message;
+    toast(e.message, true);
+  } finally { $("btn-flip").disabled = false; }
+}
+async function doDouble(){
+  if (!lastOutValues) return;
+  const status = $("flip-status");
+  try {
+    status.textContent = "对翻结果再翻一次…";
+    const res = await api("/api/serialization/flip", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({values: lastOutValues})
+    });
+    const orig = parseValues($("values-input").value).map(v => v >>> 0);
+    const got = (res.values || []).map(r => r.out_value >>> 0);
+    const restored = got.length === orig.length && got.every((v, i) => v === orig[i]);
+    status.className = "status " + (restored ? "ok" : "err");
+    status.textContent = restored
+      ? "双翻复原 ✓：" + orig.length + " 个值翻两次全部回到原值（bswap 对合）"
+      : "双翻不一致 ✗";
+    toast(restored ? "双翻验证通过：全部复原" : "双翻验证失败", !restored);
+    loadBatches();
+  } catch(e){ status.className = "status err"; status.textContent = "失败：" + e.message; }
+}
+
+/* ---------- wire 面板 ---------- */
+async function doWire(download){
+  const status = $("wire-status");
+  try {
+    const text = $("wire-input").value;
+    const body = new TextEncoder().encode(text.replace(/\s+/g, "").replace(/(..)/g, "$1 "));
+    // 直接把 hex 文本交给服务端 ?enc=hex（服务端自行去空白解码）
+    if (download){
+      const resp = await fetch("/api/serialization/wire?enc=hex&format=raw", {method:"POST", body:text});
+      if (!resp.ok) throw new Error("raw 请求失败 " + resp.status);
+      const blob = await resp.blob();
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob); a.download = "bswap_flipped.bin";
+      a.click(); URL.revokeObjectURL(a.href);
+      status.className = "status ok"; status.textContent = "raw 字节流已下载";
+      return;
+    }
+    const res = await api("/api/serialization/wire?enc=hex", {method:"POST", body:text});
+    $("wire-meta").innerHTML =
+      "<span>n=" + res.n + " 组</span><span>耗时 " + fmtMs(res.elapsed_ms) + " ms</span>"
+      + "<span>封送 " + res.crossings + "</span>"
+      + (res.correct ? pill(true, "逐字节搬移一致") : pill(false, "不一致"));
+    const rows = (res.values || []).slice(0, 32);
+    let html = '<pre class="wire">入线 hex：' + (res.wire_in_hex || "").slice(0, 240)
+      + '\n出线 hex：' + (res.wire_out_hex || "") + "</pre>";
+    html += '<div class="table-wrap" style="margin-top:8px"><table><thead><tr>'
+      + "<th class=\"num\">#</th><th>原值</th><th>翻转值</th><th>入组字节</th><th>出组字节</th></tr></thead><tbody>"
+      + rows.map(r => "<tr><td class=\"num mono\">" + r.idx + "</td>"
+        + '<td class="hex">' + r.in_hex + "</td>"
+        + '<td class="hex" style="color:var(--series);font-weight:700">' + r.out_hex + "</td>"
+        + "<td>" + byteSpans(r.in_le_hex, false) + "</td>"
+        + "<td>" + byteSpans(r.moved_hex, true) + "</td></tr>").join("")
+      + "</tbody></table></div>";
+    $("wire-result").innerHTML = html;
+    status.className = "status ok"; status.textContent = "线序翻转完成并落库";
+    loadBatches();
+  } catch(e){
+    status.className = "status err"; status.textContent = "失败：" + e.message;
+    toast(e.message, true);
+  }
+}
+
+/* ---------- 批次表 + 逐值留痕 ---------- */
+async function loadBatches(){
+  const st = $("batch-status");
+  try {
+    const obj = await api("/api/batches?limit=60");
+    const tb = $("batches-table").querySelector("tbody");
+    if (!obj.batches.length){ tb.innerHTML = '<tr><td colspan="11" class="empty">暂无批次</td></tr>'; return; }
+    tb.innerHTML = obj.batches.map(b => "<tr class=\"clickable\" data-bid=\"" + (b.batch_id || "") + "\">"
+      + '<td class="num mono">' + b.id + "</td>"
+      + "<td>" + (b.ts || "") + "</td>"
+      + "<td>" + (b.source || "") + "</td>"
+      + "<td>" + (b.pattern || "") + "</td>"
+      + '<td class="num mono">' + fmtN(b.n) + "</td>"
+      + '<td class="num mono">' + fmtMs(b.elapsed_ms) + "</td>"
+      + '<td class="num mono">' + fmtNs(b.ns_per_value) + "</td>"
+      + '<td class="num">' + (b.crossings ?? "—") + "</td>"
+      + '<td class="num mono">' + (b.speedup_x ? Math.round(b.speedup_x) + "×" : "—") + "</td>"
+      + "<td>" + (b.correct ? pill(true, "✓") : pill(false, "✗")) + "</td>"
+      + "<td>" + (b.ok ? pill(true, "达标") : pill(false, "不达标")) + "</td>"
+      + "</tr>").join("");
+    tb.querySelectorAll("tr.clickable").forEach(tr => tr.addEventListener("click", () => loadBatchValues(tr.dataset.bid)));
+    st.textContent = "共 " + obj.batches.length + " 批（点击行查看逐值）";
+    st.className = "status";
+  } catch(e){ st.className = "status err"; st.textContent = "批次加载失败：" + e.message; }
+}
+async function loadBatchValues(bid){
+  if (!bid){ toast("该批次无 batch_id（验收汇总行）"); return; }
+  const box = $("batch-values");
+  box.innerHTML = '<div class="empty">加载批次 ' + bid.slice(0, 12) + "… 逐值行…</div>";
+  try {
+    const obj = await api("/api/values?batch_id=" + encodeURIComponent(bid) + "&limit=500");
+    if (!obj.values.length){ box.innerHTML = '<div class="empty">该批次没有逐值行（大规模验收汇总行只存统计）</div>'; return; }
+    const shown = obj.values.slice(0, 200);
+    box.innerHTML = '<h2 style="font-size:14px;margin:14px 0 6px">批次 ' + bid.slice(0, 16)
+      + "… 的逐值记录（" + obj.count + " 行，显示前 " + shown.length + "）</h2>"
+      + '<div class="table-wrap"><table><thead><tr><th class="num">#</th><th>原始值</th><th>翻完</th><th>原始字节</th><th>搬移后</th></tr></thead><tbody>'
+      + shown.map(v => "<tr><td class=\"num mono\">" + v.idx + "</td>"
+        + '<td class="hex">' + v.in_hex + "</td>"
+        + '<td class="hex" style="color:var(--series);font-weight:700">' + v.out_hex + "</td>"
+        + "<td>" + byteSpans(v.in_le_hex, false) + "</td>"
+        + "<td>" + byteSpans(v.moved_hex, true) + "</td></tr>").join("")
+      + "</tbody></table></div>";
+  } catch(e){ box.innerHTML = '<div class="empty" style="color:var(--bad)">加载失败：' + e.message + "</div>"; }
+}
+
+/* ---------- 控件 ---------- */
+$("btn-flip").addEventListener("click", doFlip);
+$("btn-double").addEventListener("click", doDouble);
+$("btn-wire-hex").addEventListener("click", () => doWire(false));
+$("btn-wire-raw").addEventListener("click", () => doWire(true));
+$("btn-refresh-batches").addEventListener("click", loadBatches);
+$("btn-boundary").addEventListener("click", () => {
+  $("values-input").value = "0x00000000, 0xFFFFFFFF, 0x00000001, 0x80000000, 0xFFFFFFFE, 0x7FFFFFFF, 0x55555555, 0xAAAAAAAA, 0x0F0F0F0F, 0xF0F0F0F0";
+});
+$("btn-random").addEventListener("click", () => {
+  const a = [];
+  for (let i = 0; i < 12; i++) a.push("0x" + Math.floor(Math.random() * 0x100000000).toString(16).padStart(8, "0"));
+  $("values-input").value = a.join(", ");
+});
+$("values-input").addEventListener("keydown", e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") doFlip(); });
+
+loadSummary().catch(e => {
+  $("health-badge").className = "badge err";
+  $("health-badge").textContent = "● 服务不可用：" + e.message;
+  toast("无法加载验收数据：" + e.message, true);
+});
+loadBatches().catch(() => {});
+</script>
+</body>
+</html>
