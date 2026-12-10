@@ -58,6 +58,17 @@ size_t p4_varint_decode(const uint8_t *in, size_t n, uint64_t *out);
 uint64_t p4_zigzag_encode(int64_t v);
 int64_t  p4_zigzag_decode(uint64_t v);
 
+/* ---- 可变长编码：整批一次进出，供 Python 侧一次封送 ---- */
+/* 批量编码：n 个 uint64 连续写入 out，cap 不足返回 0；成功返回字节数。
+ * 每个整数最多 10 字节，cap 给 10*n 必够。 */
+size_t p4_varint_encode_batch(const uint64_t *in, size_t n, uint8_t *out, size_t cap);
+/* 批量解码：整条 varint 流解回 out（容量 cap 个 uint64），*nout 写回个数。
+ * 流截断、单值超过 10 字节或第 10 字节超过 1 位时返回 -1；成功返回 0。 */
+int    p4_varint_decode_batch(const uint8_t *in, size_t nbytes,
+                              uint64_t *out, size_t cap, size_t *nout);
+/* 数一条合法 varint 流里有多少个值（终止字节的个数）。 */
+size_t p4_varint_count(const uint8_t *in, size_t nbytes);
+
 /* ---- 第二批：字节级 RLE 与打包 ---- */
 size_t p4_rle_bytes(const uint8_t *in, size_t n, uint8_t *out, size_t cap);
 size_t p4_rle_unbytes(const uint8_t *in, size_t n, uint8_t *out, size_t cap);

@@ -267,6 +267,60 @@ size_t p4_varint_decode(const uint8_t *in, size_t n, uint64_t *out) {
 uint64_t p4_zigzag_encode(int64_t v) { return ((uint64_t)v << 1) ^ (uint64_t)(v >> 63); }
 int64_t p4_zigzag_decode(uint64_t v) { return (int64_t)((v >> 1) ^ (~(v & 1) + 1)); }
 
+/* ---- 批量 varint：整批连续编/解，只过一次调用边界 ---- */
+
+size_t p4_varint_encode_batch(const uint64_t *in, size_t n, uint8_t *out, size_t cap) {
+    /* 最坏每个值 10 字节，先挡住容量不足，循环内不再逐条判 cap */
+    if (n != 0 && cap < n * 10u) return 0;
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        uint64_t v = in[i];
+        while (v >= 0x80u) {
+            out[k++] = (uint8_t)(v | 0x80u);
+            v >>= 7;
+        }
+        out[k++] = (uint8_t)v;
+    }
+    return k;
+}
+
+int p4_varint_decode_batch(const uint8_t *in, size_t nbytes,
+                           uint64_t *out, size_t cap, size_t *nout) {
+    size_t cnt = 0;
+    size_t i = 0;
+    while (i < nbytes) {
+        uint64_t v = 0;
+        unsigned shift = 0;
+        size_t j = i;
+        int ok = 0;
+        while (j < nbytes) {
+            uint8_t b = in[j++];
+            /* 第 10 字节只能装最高 1 位，与单值 p4_varint_decode 的 10 字节上限对齐 */
+            if (shift == 63) {
+                if (b & 0x7Eu) return -1;   /* 超出 uint64 */
+            } else if (shift > 63) {
+                return -1;                  /* 单值超过 10 字节 */
+            }
+            v |= (uint64_t)(b & 0x7Fu) << shift;
+            if (!(b & 0x80u)) { ok = 1; break; }
+            shift += 7;
+        }
+        if (!ok) return -1;                 /* 流在一个值中间截断 */
+        if (cnt >= cap) return -1;
+        out[cnt++] = v;
+        i = j;
+    }
+    *nout = cnt;
+    return 0;
+}
+
+size_t p4_varint_count(const uint8_t *in, size_t nbytes) {
+    size_t cnt = 0;
+    for (size_t i = 0; i < nbytes; i++)
+        if (!(in[i] & 0x80u)) cnt++;
+    return cnt;
+}
+
 size_t p4_rle_bytes(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
     size_t k = 0;
     for (size_t i = 0; i < n; ) {

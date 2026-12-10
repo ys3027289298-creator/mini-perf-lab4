@@ -20,10 +20,15 @@ build/$(MODE)/test_perf4: tests/test_perf4.c build/$(MODE)/perf4.o | build/$(MOD
 test: all
 	./build/$(MODE)/test_perf4
 
+pytest: all
+	python3 -I tests/test_varint_batch.py
+
 bench: all
-	python3 bench/bench.py
+	python3 -I bench/bench.py
+
+check: test pytest
 
 clean:
 	rm -rf build
 
-.PHONY: all test bench clean
+.PHONY: all test pytest bench check clean
