@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RLE 高速压缩 · 分片服务报表</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7; --surface: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e;
+    --muted: #898781; --grid: #e1e0d9; --axis: #c3c2b7;
+    --blue: #2a78d6; --blue-soft: rgba(42,120,214,.14);
+    --red: #e34948; --red-soft: rgba(227,73,72,.14);
+    --good: #006300; --bad: #d03b3b; --warn-text: #8a5a00;
+    --ring: rgba(11,11,11,.10);
+    --shadow: 0 1px 2px rgba(11,11,11,.05), 0 4px 16px rgba(11,11,11,.06);
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7;
+    --muted: #898781; --grid: #2c2c2a; --axis: #383835;
+    --blue: #3987e5; --blue-soft: rgba(57,135,229,.18);
+    --red: #e66767; --red-soft: rgba(230,103,103,.18);
+    --good: #0ca30c; --bad: #e66767; --warn-text: #fab219;
+    --ring: rgba(255,255,255,.10);
+    --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 18px rgba(0,0,0,.35);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7;
+      --muted: #898781; --grid: #2c2c2a; --axis: #383835;
+      --blue: #3987e5; --blue-soft: rgba(57,135,229,.18);
+      --red: #e66767; --red-soft: rgba(230,103,103,.18);
+      --good: #0ca30c; --bad: #e66767; --warn-text: #fab219;
+      --ring: rgba(255,255,255,.10);
+      --shadow: 0 1px 2px rgba(0,0,0,.4), 0 4px 18px rgba(0,0,0,.35);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC",
+      "Microsoft YaHei", sans-serif; font-size: 14px; line-height: 1.55;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 24px 20px 64px; }
+  header.top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: .2px; }
+  .sub { color: var(--ink2); margin: 0; }
+  .tools { display: flex; gap: 8px; align-items: center; }
+  button, .btn {
+    font: inherit; color: var(--ink); background: var(--surface);
+    border: 1px solid var(--ring); border-radius: 8px; padding: 7px 12px;
+    cursor: pointer; text-decoration: none; display: inline-block;
+  }
+  button:hover, .btn:hover { border-color: var(--axis); }
+  button.primary { background: var(--blue); border-color: var(--blue); color: #fff; }
+  button.primary:hover { filter: brightness(1.06); }
+  .pill { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px;
+    padding: 3px 10px; font-size: 12.5px; border: 1px solid var(--ring); background: var(--surface); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--good); } .dot.bad { background: var(--bad); }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px; margin: 20px 0; }
+  .card { background: var(--surface); border: 1px solid var(--ring); border-radius: 12px;
+    padding: 14px 16px; box-shadow: var(--shadow); }
+  .card .k { color: var(--ink2); font-size: 12.5px; }
+  .card .v { font-size: 26px; font-weight: 650; margin-top: 2px;
+    font-variant-numeric: tabular-nums; }
+  .card .u { font-size: 13px; color: var(--muted); font-weight: 400; }
+  .grid2 { display: grid; grid-template-columns: 1.25fr .9fr; gap: 16px; align-items: start; }
+  @media (max-width: 960px) { .grid2 { grid-template-columns: 1fr; } }
+  section.panel { background: var(--surface); border: 1px solid var(--ring);
+    border-radius: 12px; padding: 16px 18px; margin-bottom: 16px; box-shadow: var(--shadow); }
+  h2 { font-size: 16px; margin: 0 0 4px; }
+  .hint { color: var(--muted); font-size: 12.5px; margin: 0 0 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--grid);
+    white-space: nowrap; }
+  th { color: var(--ink2); font-weight: 600; font-size: 12.5px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  tbody tr:hover { background: color-mix(in srgb, var(--blue) 6%, transparent); }
+  .tag { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px;
+    border: 1px solid var(--ring); color: var(--ink2); }
+  .tag.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 40%, transparent);
+    background: color-mix(in srgb, var(--good) 10%, transparent); }
+  .tag.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent);
+    background: color-mix(in srgb, var(--bad) 10%, transparent); }
+  .tag.blue { color: var(--blue); border-color: color-mix(in srgb, var(--blue) 40%, transparent);
+    background: var(--blue-soft); }
+  .table-scroll { overflow-x: auto; }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
+  .filters button { padding: 4px 11px; font-size: 12.5px; border-radius: 999px; }
+  .filters button.active { background: var(--ink); color: var(--page); border-color: var(--ink); }
+  .chart-wrap { position: relative; }
+  svg.chart { width: 100%; height: auto; display: block; }
+  .bar { cursor: pointer; }
+  .bar:hover { opacity: .86; }
+  .tooltip { position: fixed; pointer-events: none; z-index: 50; display: none;
+    background: var(--ink); color: var(--page); border-radius: 8px; padding: 8px 10px;
+    font-size: 12.5px; max-width: 300px; box-shadow: var(--shadow); }
+  .tooltip b { font-size: 13px; }
+  .tooltip .row { display: flex; justify-content: space-between; gap: 14px; }
+  .tooltip .row span:last-child { font-variant-numeric: tabular-nums; }
+  text { font-family: inherit; }
+  .axis-label { fill: var(--muted); font-size: 14px; }
+  .bar-label { fill: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; }
+  .bar-label.in { fill: #fff; font-weight: 600; }
+  .zero-line { stroke: var(--axis); stroke-width: 1.5; }
+  .grid-line { stroke: var(--grid); stroke-width: 1; stroke-dasharray: 3 4; }
+  .legend { display: flex; gap: 16px; align-items: center; margin: 6px 0 0; color: var(--ink2); font-size: 12.5px; }
+  .legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block;
+    margin-right: 6px; vertical-align: -2px; }
+  .drop { border: 1.5px dashed var(--axis); border-radius: 10px; padding: 14px; text-align: center;
+    color: var(--ink2); margin-bottom: 10px; }
+  .drop.drag { border-color: var(--blue); background: var(--blue-soft); }
+  textarea { width: 100%; min-height: 74px; resize: vertical; font: inherit; color: var(--ink);
+    background: var(--page); border: 1px solid var(--ring); border-radius: 8px; padding: 9px 10px; }
+  .row-actions { display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center; }
+  .result { margin-top: 10px; font-size: 13px; }
+  .result code { background: var(--grid); padding: 1px 6px; border-radius: 5px; }
+  dialog { border: 1px solid var(--ring); border-radius: 14px; background: var(--surface);
+    color: var(--ink); max-width: 760px; width: calc(100% - 40px); padding: 18px; box-shadow: var(--shadow); }
+  dialog::backdrop { background: rgba(0,0,0,.45); }
+  .hex { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px;
+    white-space: pre-wrap; word-break: break-all; background: var(--page); border: 1px solid var(--grid);
+    border-radius: 8px; padding: 10px; max-height: 260px; overflow: auto; }
+  .muted { color: var(--muted); }
+  footer { color: var(--muted); font-size: 12px; margin-top: 24px; text-align: center; }
+  a { color: var(--blue); }
+  .spin { display: inline-block; width: 13px; height: 13px; border: 2px solid var(--muted);
+    border-top-color: transparent; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>RLE 高速压缩 · 服务分片报表</h1>
+      <p class="sub">线格式 <code>[uint8 段长 1..255][uint8 值]</code> · C/AVX2 内核 + ctypes · 落盘分片按需解回 · 压缩比统计</p>
+    </div>
+    <div class="tools">
+      <span class="pill" id="health-pill"><span class="dot"></span>连接中…</span>
+      <button id="theme-btn" type="button">🌙 深色</button>
+      <button id="refresh-btn" type="button">刷新数据</button>
+    </div>
+  </header>
+
+  <div class="cards" id="cards"></div>
+
+  <div class="grid2">
+    <section class="panel">
+      <h2>分形态压缩比（log₂ 比值发散图）</h2>
+      <p class="hint">零轴 = 原长（比值 1）；向左为缩小、向右为膨胀。条长为 log₂(压缩后/原始)，悬停看明细，数值标签为实测比值。</p>
+      <div class="chart-wrap" id="chart-wrap"></div>
+      <div class="legend">
+        <span><i style="background:var(--blue)"></i>压缩（r&lt;1）</span>
+        <span><i style="background:var(--red)"></i>膨胀（r&gt;1，全不同字节）</span>
+        <span class="muted">位置 + 数值 + 表格三重编码，不仅靠颜色</span>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>在线压缩（POST /api/compress）</h2>
+      <p class="hint">粘贴文本或选择本地文件，走同一个公开 compress() 入口（含 ctypes 封送）。</p>
+      <div class="drop" id="drop">把文件拖到这里，或 <label class="btn" for="file-input" style="padding:3px 10px">选择文件</label>
+        <input id="file-input" type="file" hidden></div>
+      <textarea id="text-input" placeholder="也可以直接粘贴一段文本…"></textarea>
+      <div class="row-actions">
+        <button class="primary" id="compress-btn" type="button">压缩</button>
+        <button id="download-rle-btn" type="button" disabled>下载 .rle</button>
+        <span class="muted" id="compress-status"></span>
+      </div>
+      <div class="result" id="compress-result"></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>分形态压缩比明细（批次落盘实测）</h2>
+    <p class="hint">数据来自 <code>bench/rle_report.db</code> 的 rle_shards 台账与 <code>data/rle_manifest.json</code>。</p>
+    <div class="table-scroll">
+      <table id="ratio-table">
+        <thead><tr>
+          <th>形态</th><th>键</th><th class="num">分片数</th><th class="num">原始 B</th>
+          <th class="num">压缩 B</th><th class="num">汇总比值</th><th class="num">平均</th>
+          <th>结论</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>性能验收基准点（fast 内核，公开 compress 最佳样本）</h2>
+    <p class="hint">严格判据与完整证据见 <code>artifacts/rle_acceptance.md</code>（六条全部通过时上方状态为绿）。</p>
+    <div class="table-scroll">
+      <table id="bench-table">
+        <thead><tr>
+          <th>规模点</th><th>形态</th><th class="num">n</th><th class="num">best µs</th>
+          <th class="num">median µs</th><th class="num">时限 µs</th><th>结果</th><th class="num">压缩比</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>落盘分片（服务端按需读）</h2>
+    <p class="hint"><code>data/rle_shards/*.rle</code> 为纯记录流，可被同一套解码器解回；“解回预览”实时调用 <code>GET /api/shard/&lt;name&gt;/raw</code>。</p>
+    <div class="filters" id="pattern-filters"></div>
+    <div class="table-scroll">
+      <table id="shard-table">
+        <thead><tr>
+          <th>分片</th><th>形态</th><th class="num">原始 B</th><th class="num">压缩 B</th>
+          <th class="num">比值</th><th class="num">单次 best µs</th><th>校验</th><th>操作</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>mini-perf-lab4 / perf lab 5 · rlefast（C11 + AVX2/SSE2 运行时分发）+ ctypes + 标准库服务 · 本页面无外部依赖</footer>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<dialog id="raw-dialog">
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+    <h2 id="raw-title" style="margin:0">解回预览</h2>
+    <button type="button" id="raw-close">关闭</button>
+  </div>
+  <p class="hint" id="raw-meta"></p>
+  <div class="hex" id="raw-hex"></div>
+  <div class="row-actions">
+    <a class="btn primary" id="raw-download" download>下载还原文件</a>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const $ = (s, el=document) => el.querySelector(s);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtBytes = (b) => b >= 1048576 ? (b/1048576).toFixed(2)+" MiB"
+  : b >= 1024 ? (b/1024).toFixed(1)+" KiB" : b+" B";
+const CN = {rand:"全不同字节", same:"全相同", seq:"0..255 循环", runs:"随机短段", shard:"服务混合分片"};
+let LAST_SUMMARY = null, LAST_SHARDS = [];
+
+// ---- 主题 ----
+(function(){
+  const root = document.documentElement;
+  const saved = localStorage.getItem("rle-theme");
+  if (saved) root.dataset.theme = saved;
+  const btn = $("#theme-btn");
+  function sync(){ const dark = root.dataset.theme === "dark" ||
+      (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+    btn.textContent = dark ? "☀️ 浅色" : "🌙 深色"; }
+  btn.addEventListener("click", () => {
+    const dark = root.dataset.theme === "dark" ||
+      (!root.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
+    if (dark) { root.dataset.theme = "light"; localStorage.setItem("rle-theme","light"); }
+    else { root.dataset.theme = "dark"; localStorage.setItem("rle-theme","dark"); }
+    sync(); renderChart(LAST_SUMMARY);
+  });
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+    if (!localStorage.getItem("rle-theme")) { sync(); renderChart(LAST_SUMMARY); }
+  });
+  sync();
+})();
+
+// ---- tooltip ----
+const tip = $("#tooltip");
+function showTip(html, x, y){ tip.innerHTML = html; tip.style.display = "block";
+  const r = tip.getBoundingClientRect();
+  let left = x + 14, top = y + 14;
+  if (left + r.width > innerWidth - 8) left = x - r.width - 14;
+  if (top + r.height > innerHeight - 8) top = y - r.height - 14;
+  tip.style.left = left + "px"; tip.style.top = top + "px";
+}
+function hideTip(){ tip.style.display = "none"; }
+
+// ---- 发散条形图（内联 SVG，log2 比值） ----
+function renderChart(summary){
+  const wrap = $("#chart-wrap");
+  if (!summary || !summary.by_pattern || !summary.by_pattern.length) {
+    wrap.innerHTML = '<p class="muted">暂无批次数据，先运行 python3 python/rle_batch.py</p>';
+    return;
+  }
+  const rows = ["same","shard","runs","seq","rand"].map(k =>
+    summary.by_pattern.find(p => p.pattern === k)).filter(Boolean);
+  const W = 920, H = 70 + rows.length * 52 + 26;
+  const labelX = 150, plotL = 168, plotR = 800, plotW = plotR - plotL;
+  const dMin = -8, dMax = 1.6; // log2 domain
+  const X = v => plotL + (v - dMin) / (dMax - dMin) * plotW;
+  const x0 = X(0);
+  const rowH = 52, barH = 24, top = 44;
+  let svg = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img"
+      aria-label="各形态压缩比 log2 发散条形图">`;
+  // 网格刻度
+  [-8,-4,0,1].forEach(v => {
+    const x = X(v);
+    const label = v === 0 ? "原长 r=1" : (v < 0 ? "r≈1/" + Math.round(Math.pow(2,-v)) : "r≈" + Math.pow(2,v).toFixed(1));
+    svg += `<line class="${v===0?'zero-line':'grid-line'}" x1="${x}" y1="${top-14}" x2="${x}" y2="${H-24}"/>`;
+    svg += `<text class="axis-label" x="${x}" y="${H-8}" text-anchor="middle">${label}</text>`;
+  });
+  rows.forEach((p, i) => {
+    const y = top + i * rowH;
+    const r = p.total_ratio;
+    const v = Math.log2(r);
+    const xv = X(Math.max(dMin, Math.min(dMax, v)));
+    const compress = r < 1;
+    const color = compress ? "var(--blue)" : "var(--red)";
+    const bx = compress ? xv : x0;
+    const bw = Math.abs(xv - x0);
+    const radius = compress ? "4 0 0 4" : "0 4 4 0";
+    svg += `<text class="bar-label" x="${labelX-10}" y="${y+barH/2+5}" text-anchor="end">${esc(CN[p.pattern]||p.pattern)} <tspan class="muted" font-size="13">${p.pattern}</tspan></text>`;
+    svg += `<rect class="bar" data-i="${i}" x="${bx.toFixed(1)}" y="${y}" width="${Math.max(2,bw).toFixed(1)}"
+        height="${barH}" rx="4" ry="4" fill="${color}" style="border-radius:${radius}"></rect>`;
+    // 数值标签
+    const fold = compress ? (1/r) : r;
+    const txt = `r=${r.toFixed(3)} · ${compress?'缩小 '+fold.toFixed(1)+'×':'膨胀 '+fold.toFixed(2)+'×'}`;
+    if (compress && bw > 150) {
+      svg += `<text class="bar-label in" x="${bx+10}" y="${y+barH/2+5}">${esc(txt)}</text>`;
+    } else if (compress) {
+      svg += `<text class="bar-label" x="${bx-8}" y="${y+barH/2+5}" text-anchor="end">${esc(txt)}</text>`;
+    } else {
+      svg += `<text class="bar-label" x="${bx+bw+8}" y="${y+barH/2+5}">${esc(txt)}</text>`;
+    }
+    // 透明热区扩大悬停
+    svg += `<rect class="bar-hit" data-i="${i}" x="${plotL}" y="${y-6}" width="${plotW}" height="${barH+12}" fill="transparent"></rect>`;
+  });
+  svg += `</svg>`;
+  wrap.innerHTML = svg;
+  const data = rows;
+  wrap.querySelectorAll(".bar, .bar-hit").forEach(el => {
+    const i = +el.dataset.i, p = data[i];
+    const html = `<b>${esc(CN[p.pattern]||p.pattern)}（${p.pattern}）</b>
+      <div class="row"><span>分片数</span><span>${p.files}</span></div>
+      <div class="row"><span>原始 / 压缩</span><span>${fmtBytes(p.orig_bytes)} / ${fmtBytes(p.comp_bytes)}</span></div>
+      <div class="row"><span>汇总压缩比</span><span>${p.total_ratio.toFixed(4)}</span></div>
+      <div class="row"><span>平均 / 最小 / 最大</span><span>${p.avg_ratio.toFixed(3)} / ${p.min_ratio.toFixed(3)} / ${p.max_ratio.toFixed(3)}</span></div>
+      <div class="row"><span>解读</span><span>${p.total_ratio < 1 ? '压缩 '+(1/p.total_ratio).toFixed(1)+'×' : '膨胀 '+(p.total_ratio).toFixed(2)+'×'}</span></div>`;
+    el.addEventListener("mousemove", e => showTip(html, e.clientX, e.clientY));
+    el.addEventListener("mouseleave", hideTip);
+  });
+}
+
+// ---- 统计卡片 ----
+function renderCards(summary, health){
+  const mt = summary.manifest_total;
+  const acc = summary.acceptance_all_pass;
+  const cards = [
+    {k:"C 内核", v: esc(summary.kernel||"?"), u:"运行时分发"},
+    {k:"批次分片", v: mt ? mt.count : (summary.db_total.files||0), u:"个 .rle"},
+    {k:"原始总量", v: mt ? fmtBytes(mt.total_orig) : "—", u:""},
+    {k:"压缩总量", v: mt ? fmtBytes(mt.total_comp) : "—", u:""},
+    {k:"总压缩比", v: mt ? mt.total_ratio.toFixed(3) : "—",
+     u: mt ? (mt.total_ratio < 1 ? "整体缩小" : "含强制不可压形态") : ""},
+    {k:"六条验收", v: acc === true ? "6/6 通过" : (acc === false ? "有失败" : "未运行"),
+     u: acc === true ? "make accept" : "artifacts/rle_acceptance.json",
+     cls: acc === true ? "good" : (acc === false ? "bad" : "")},
+  ];
+  $("#cards").innerHTML = cards.map(c =>
+    `<div class="card"><div class="k">${c.k}</div>
+      <div class="v">${c.v}${c.u?` <span class="u">${c.u}</span>`:""}</div></div>`).join("");
+  const pill = $("#health-pill");
+  if (health && health.ok) {
+    pill.innerHTML = `<span class="dot ok"></span>服务正常 · ${esc(health.kernel)}`;
+  } else {
+    pill.innerHTML = `<span class="dot bad"></span>服务异常`;
+  }
+}
+
+// ---- 表格 ----
+const PAT_CN = CN;
+function renderRatioTable(summary){
+  const tb = $("#ratio-table tbody");
+  const cn = {"rand":"全不同","same":"全相同","seq":"0..255 循环","runs":"随机短段","shard":"服务混合"};
+  let html = summary.by_pattern.map(p => {
+    const good = p.total_ratio < 1;
+    const concl = good
+      ? `<span class="tag good">压缩 ${(1/p.total_ratio).toFixed(1)}×</span>`
+      : `<span class="tag bad">膨胀 ${p.total_ratio.toFixed(2)}×</span>`;
+    return `<tr><td>${esc(cn[p.pattern]||p.pattern)}</td><td><code>${p.pattern}</code></td>
+      <td class="num">${p.files}</td><td class="num">${p.orig_bytes.toLocaleString()}</td>
+      <td class="num">${p.comp_bytes.toLocaleString()}</td>
+      <td class="num"><b>${p.total_ratio.toFixed(4)}</b></td>
+      <td class="num">${p.avg_ratio.toFixed(4)}</td><td>${concl}</td></tr>`;
+  }).join("");
+  const t = summary.db_total;
+  html += `<tr><td><b>合计</b></td><td>—</td><td class="num"><b>${t.files}</b></td>
+    <td class="num"><b>${t.orig_bytes.toLocaleString()}</b></td>
+    <td class="num"><b>${t.comp_bytes.toLocaleString()}</b></td>
+    <td class="num"><b>${t.total_ratio.toFixed(4)}</b></td><td>—</td>
+    <td><span class="tag blue">报表口径</span></td></tr>`;
+  tb.innerHTML = html;
+}
+
+function renderBenchTable(summary){
+  const tb = $("#bench-table tbody");
+  const rows = (summary.bench_fast_points||[]).filter(p => p.impl === "fast");
+  tb.innerHTML = rows.map(p => {
+    const ok = p.pass === null || p.pass === undefined ? null : !!p.pass;
+    const tag = ok === null ? '<span class="tag">—</span>'
+      : ok ? '<span class="tag good">PASS</span>' : '<span class="tag bad">FAIL</span>';
+    return `<tr><td>${esc(p.point)}</td><td>${esc(PAT_CN[p.pattern]||p.pattern)} <code>${p.pattern}</code></td>
+      <td class="num">${p.n.toLocaleString()}</td>
+      <td class="num">${(p.best_us||0).toFixed(3)}</td>
+      <td class="num">${(p.med_us||0).toFixed(3)}</td>
+      <td class="num">${p.limit_us ? p.limit_us.toFixed(0) : "—"}</td>
+      <td>${tag}</td><td class="num">${(p.ratio||0).toFixed(3)}</td></tr>`;
+  }).join("") || '<tr><td colspan="8" class="muted">暂无基准点：运行 python3 bench/bench_rle.py</td></tr>';
+}
+
+let activePattern = "all";
+function renderShards(){
+  const list = activePattern === "all" ? LAST_SHARDS
+    : LAST_SHARDS.filter(s => s.pattern === activePattern);
+  const tb = $("#shard-table tbody");
+  tb.innerHTML = list.map(s => {
+    const good = s.ratio < 1;
+    const corr = s.correct ? '<span class="tag good">往返一致</span>'
+      : '<span class="tag bad">未校验</span>';
+    return `<tr>
+      <td><code>${esc(s.name)}</code></td>
+      <td>${esc(PAT_CN[s.pattern]||s.pattern)} <span class="muted">${s.pattern}</span></td>
+      <td class="num">${s.orig_size.toLocaleString()}</td>
+      <td class="num">${s.comp_size.toLocaleString()}</td>
+      <td class="num"><b>${s.ratio.toFixed(4)}</b></td>
+      <td class="num">${(s.compress_best_us||0).toFixed(2)}</td>
+      <td>${corr}</td>
+      <td style="white-space:nowrap">
+        <a class="btn" href="/api/shard/${encodeURIComponent(s.name)}/compressed" download>下载 .rle</a>
+        <button type="button" class="btn raw-btn" data-name="${esc(s.name)}">解回预览</button>
+      </td></tr>`;
+  }).join("") || '<tr><td colspan="8" class="muted">没有匹配分片</td></tr>';
+  tb.querySelectorAll(".raw-btn").forEach(b => b.addEventListener("click", () => openRaw(b.dataset.name)));
+}
+
+function renderFilters(){
+  const pats = ["all", ...Array.from(new Set(LAST_SHARDS.map(s => s.pattern)))];
+  const box = $("#pattern-filters");
+  box.innerHTML = pats.map(p =>
+    `<button type="button" data-p="${p}" class="${p===activePattern?'active':''}">${p==="all"?"全部":(PAT_CN[p]||p)}</button>`).join("");
+  box.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    activePattern = b.dataset.p; renderFilters(); renderShards();
+  }));
+}
+
+// ---- 解回预览 dialog ----
+async function openRaw(name){
+  const dlg = $("#raw-dialog");
+  $("#raw-title").textContent = "解回预览 · " + name;
+  $("#raw-meta").textContent = "正在请求 /api/shard/" + name + "/raw …";
+  $("#raw-hex").textContent = "";
+  $("#raw-download").href = `/api/shard/${encodeURIComponent(name)}/raw?download=1`;
+  if (!dlg.open) dlg.showModal();
+  try {
+    const resp = await fetch(`/api/shard/${encodeURIComponent(name)}/raw`);
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    const meta = `还原 ${buf.length} B（响应头 X-Orig-Size 校验）；下方为前 512 字节十六进制+ASCII。`;
+    $("#raw-meta").textContent = meta;
+    const n = Math.min(512, buf.length);
+    let hex = "", ascii = "";
+    for (let i = 0; i < n; i++) {
+      hex += buf[i].toString(16).padStart(2,"0") + ((i+1)%16===0 ? "\n" : " ");
+      ascii += (buf[i] >= 32 && buf[i] < 127) ? String.fromCharCode(buf[i]) : "·";
+      if ((i+1)%16===0) { hex += "  " + ascii + "\n"; ascii = ""; }
+    }
+    $("#raw-hex").textContent = hex || "(空文件)";
+  } catch (e) {
+    $("#raw-meta").textContent = "解回失败：" + e;
+  }
+}
+$("#raw-close").addEventListener("click", () => $("#raw-dialog").close());
+
+// ---- 在线压缩 ----
+let lastRleBlob = null, lastRleName = "compressed.rle";
+const drop = $("#drop"), fileInput = $("#file-input");
+["dragover","dragenter"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("drag"); }));
+["dragleave","drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("drag"); }));
+drop.addEventListener("drop", e => { if (e.dataTransfer.files.length) { fileInput.files = e.dataTransfer.files; onFilePicked(); } });
+fileInput.addEventListener("change", onFilePicked);
+let pickedFile = null;
+function onFilePicked(){
+  pickedFile = fileInput.files[0] || null;
+  if (pickedFile) $("#compress-status").textContent = `已选择 ${pickedFile.name}（${fmtBytes(pickedFile.size)}）`;
+}
+$("#compress-btn").addEventListener("click", async () => {
+  const btn = $("#compress-btn"), status = $("#compress-status"), out = $("#compress-result");
+  let data;
+  if (pickedFile) data = await pickedFile.arrayBuffer();
+  else {
+    const txt = $("#text-input").value;
+    if (!txt) { status.textContent = "请先选择文件或粘贴文本"; return; }
+    data = new TextEncoder().encode(txt).buffer;
+  }
+  btn.disabled = true; status.innerHTML = '<span class="spin"></span> 压缩中…'; out.innerHTML = "";
+  try {
+    const t0 = performance.now();
+    const resp = await fetch("/api/compress", { method: "POST", body: data });
+    const ms = performance.now() - t0;
+    if (!resp.ok) { const j = await resp.json().catch(()=>({})); throw new Error(j.error || ("HTTP "+resp.status)); }
+    const j = await resp.json();
+    status.textContent = `完成（往返校验 ${j.correct ? "一致 ✓" : "不一致 ✗"}，请求耗时 ${ms.toFixed(2)} ms）`;
+    out.innerHTML = `原始 <code>${j.orig_size.toLocaleString()} B</code> → 压缩
+      <code>${j.comp_size.toLocaleString()} B</code>，压缩比 <b>${j.ratio.toFixed(4)}</b>
+      （${j.ratio < 1 ? "缩小 " + (1/j.ratio).toFixed(2) + "×" : "膨胀 " + j.ratio.toFixed(2) + "×"}），
+      内核最佳 <code>${j.best_us} µs</code>（${esc(j.kernel)}）`;
+    // 取 raw 流供下载
+    const r2 = await fetch("/api/compress?raw=1", { method: "POST", body: data });
+    lastRleBlob = await r2.blob();
+    lastRleName = (pickedFile ? pickedFile.name.replace(/\.[^.]+$/, "") : "text") + ".rle";
+    const dl = $("#download-rle-btn"); dl.disabled = false;
+  } catch (e) {
+    status.textContent = "压缩失败：" + e.message;
+  } finally { btn.disabled = false; }
+});
+$("#download-rle-btn").addEventListener("click", () => {
+  if (!lastRleBlob) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(lastRleBlob); a.download = lastRleName;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+});
+
+// ---- 数据加载 ----
+async function loadAll(){
+  const [h, s, sh] = await Promise.all([
+    fetch("/api/health").then(r => r.json()).catch(() => ({ok:false})),
+    fetch("/api/summary").then(r => r.json()).catch(() => null),
+    fetch("/api/shards").then(r => r.json()).catch(() => ({shards:[]})),
+  ]);
+  renderCards(s || {}, h);
+  if (s) { renderChart(s); renderRatioTable(s); renderBenchTable(s); }
+  LAST_SHARDS = sh.shards || [];
+  renderFilters(); renderShards();
+}
+$("#refresh-btn").addEventListener("click", loadAll);
+loadAll();
+</script>
+</body>
+</html>
