@@ -5,6 +5,9 @@
 
 unsigned p4_popcount(uint32_t x);
 unsigned p4_clz(uint32_t x);
+
+/* 批量前导零：整段连续内存一次处理，0 的前导零为 32。返回元素个数 n。 */
+size_t   p4_clz_batch(const uint32_t *in, uint32_t *out, size_t n);
 unsigned p4_ctz(uint32_t x);
 uint32_t p4_reverse_bits(uint32_t x);
 uint32_t p4_swap16(uint32_t x);
