@@ -422,3 +422,88 @@ unsigned p4_popcount64(uint64_t x) {
     for (int i = 0; i < 64; i++) if (x & (1ull << i)) c++;
     return c;
 }
+
+/* ======================================================================
+ * perf5：批量 popcount
+ *
+ * 旧路径 p4_popcount 是逐位循环的慢实现，Python 侧每词一次 ctypes 调用，
+ * 一百万词 = 一百万次封送（约 1.5 s）。这里给出整批路径：
+ *   - p4_popcount_batch 一次 C 调用扫完整个 uint32 数组，结果写 uint8 缓冲；
+ *   - 热循环用硬件 POPCNT（target 属性保证指令落地；通用 -O2 下
+ *     __builtin_popcount 会退化成对 __popcountdi2 的调用）；
+ *   - 运行时探测 CPU，不支持 popcnt 时回退到等价的 SWAR 位运算内核；
+ *   - 4 路展开 + 独立计数，给加载/指令级并行留余量。
+ * 正确性以本文件开头的逐位判断 p4_popcount 为基准，逐词比对。
+ * ====================================================================== */
+
+/* 可移植 SWAR 内核：分治求和，与逐位判断恒等 */
+static inline unsigned p4_pc_swar(uint32_t x) {
+    x -= (x >> 1) & 0x55555555u;
+    x = (x & 0x33333333u) + ((x >> 2) & 0x33333333u);
+    x = (x + (x >> 4)) & 0x0F0F0F0Fu;
+    return (unsigned)((x * 0x01010101u) >> 24);
+}
+
+/* 硬件 POPCNT 内核：强制按 -mpopcnt 编译，确保生成 popcnt 指令 */
+__attribute__((target("popcnt")))
+static inline unsigned p4_pc_hw(uint32_t x) {
+    return (unsigned)__builtin_popcount(x);
+}
+
+__attribute__((target("popcnt")))
+static uint64_t p4_pc_batch_hw(const uint32_t *restrict in, size_t n,
+                                uint8_t *restrict out) {
+    uint64_t total = 0;
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        unsigned c0 = p4_pc_hw(in[i]);
+        unsigned c1 = p4_pc_hw(in[i + 1]);
+        unsigned c2 = p4_pc_hw(in[i + 2]);
+        unsigned c3 = p4_pc_hw(in[i + 3]);
+        out[i]     = (uint8_t)c0;
+        out[i + 1] = (uint8_t)c1;
+        out[i + 2] = (uint8_t)c2;
+        out[i + 3] = (uint8_t)c3;
+        total += (uint64_t)c0 + c1 + c2 + c3;
+    }
+    for (; i < n; ++i) {
+        unsigned c = p4_pc_hw(in[i]);
+        out[i] = (uint8_t)c;
+        total += c;
+    }
+    return total;
+}
+
+static uint64_t p4_pc_batch_swar(const uint32_t *restrict in, size_t n,
+                                  uint8_t *restrict out) {
+    uint64_t total = 0;
+    for (size_t i = 0; i < n; ++i) {
+        unsigned c = p4_pc_swar(in[i]);
+        out[i] = (uint8_t)c;
+        total += c;
+    }
+    return total;
+}
+
+static int p4_pc_have_popcnt(void) {
+    static int cached = -1;
+    if (cached < 0) {
+        __builtin_cpu_init();
+        cached = __builtin_cpu_supports("popcnt") ? 1 : 0;
+    }
+    return cached;
+}
+
+const char *p4_popcount_kernel(void) {
+    return p4_pc_have_popcnt() ? "popcnt" : "swar";
+}
+
+unsigned p4_popcount_fast(uint32_t x) {
+    return p4_pc_have_popcnt() ? p4_pc_hw(x) : p4_pc_swar(x);
+}
+
+uint64_t p4_popcount_batch(const uint32_t *in, size_t n, uint8_t *out) {
+    if (in == NULL || out == NULL || n == 0) return 0;
+    if (p4_pc_have_popcnt()) return p4_pc_batch_hw(in, n, out);
+    return p4_pc_batch_swar(in, n, out);
+}

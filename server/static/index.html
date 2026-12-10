@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>批量 popcount 基准台 · mini-perf-lab4</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7;
+    --surface: #fcfcfb;
+    --surface-2: #ffffff;
+    --ink: #0b0b0b;
+    --ink-2: #52514e;
+    --ink-3: #898781;
+    --grid: #e1e0d9;
+    --axis: #c3c2b7;
+    --ring: rgba(11, 11, 11, 0.10);
+    --series: #2a78d6;
+    --series-soft: rgba(42, 120, 214, 0.12);
+    --budget: #d03b3b;
+    --good: #0ca30c;
+    --good-text: #006300;
+    --bad: #d03b3b;
+    --shadow: 0 1px 2px rgba(11, 11, 11, 0.05);
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0d0d0d;
+    --surface: #1a1a19;
+    --surface-2: #222220;
+    --ink: #f0efec;
+    --ink-2: #c3c2b7;
+    --ink-3: #898781;
+    --grid: #2c2c2a;
+    --axis: #383835;
+    --ring: rgba(255, 255, 255, 0.10);
+    --series: #3987e5;
+    --series-soft: rgba(57, 135, 229, 0.16);
+    --budget: #e66767;
+    --good: #0ca30c;
+    --good-text: #35c235;
+    --bad: #e66767;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --page: #0d0d0d;
+      --surface: #1a1a19;
+      --surface-2: #222220;
+      --ink: #f0efec;
+      --ink-2: #c3c2b7;
+      --ink-3: #898781;
+      --grid: #2c2c2a;
+      --axis: #383835;
+      --ring: rgba(255, 255, 255, 0.10);
+      --series: #3987e5;
+      --series-soft: rgba(57, 135, 229, 0.16);
+      --budget: #e66767;
+      --good: #0ca30c;
+      --good-text: #35c235;
+      --bad: #e66767;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--page);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC",
+                 "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 22px 20px 48px; }
+  header.top { display: flex; align-items: flex-start; justify-content: space-between;
+               gap: 16px; flex-wrap: wrap; margin-bottom: 18px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: 0.2px; }
+  .sub { color: var(--ink-2); font-size: 13px; margin: 0; }
+  .head-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .pill { display: inline-flex; align-items: center; gap: 6px;
+          border: 1px solid var(--ring); background: var(--surface);
+          border-radius: 999px; padding: 5px 12px; font-size: 12.5px;
+          color: var(--ink-2); box-shadow: var(--shadow); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3);
+         display: inline-block; }
+  .dot.good { background: var(--good); }
+  .dot.bad { background: var(--bad); }
+  button, select {
+    font: inherit; color: var(--ink);
+    background: var(--surface-2); border: 1px solid var(--axis);
+    border-radius: 8px; padding: 8px 12px; cursor: pointer;
+  }
+  button.primary { background: var(--series); border-color: var(--series);
+                   color: #fff; font-weight: 600; }
+  button.primary:disabled { opacity: 0.55; cursor: wait; }
+  button:hover:not(:disabled) { border-color: var(--series); }
+  .icon-btn { padding: 7px 10px; font-size: 13px; }
+  a { color: var(--series); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+           gap: 12px; margin-bottom: 14px; }
+  .tile { background: var(--surface); border: 1px solid var(--ring);
+          border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+  .tile .label { color: var(--ink-3); font-size: 12.5px; margin-bottom: 6px; }
+  .tile .value { font-size: 27px; font-weight: 700; line-height: 1.15;
+                 font-variant-numeric: tabular-nums; }
+  .tile .value.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+                      font-size: 22px; }
+  .tile .note { color: var(--ink-2); font-size: 12px; margin-top: 5px; }
+  .tile .note.ok { color: var(--good-text); font-weight: 600; }
+
+  .card { background: var(--surface); border: 1px solid var(--ring);
+          border-radius: 12px; padding: 16px 18px; margin-bottom: 14px;
+          box-shadow: var(--shadow); }
+  .card h2 { font-size: 15.5px; margin: 0 0 4px; }
+  .card .desc { color: var(--ink-2); font-size: 12.5px; margin: 0 0 14px; }
+  .controls { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+  .field { display: flex; flex-direction: column; gap: 5px; }
+  .field label { font-size: 12px; color: var(--ink-3); }
+  .run-result { margin-top: 14px; border-radius: 10px; padding: 12px 14px;
+                background: var(--series-soft); border: 1px solid var(--ring);
+                font-size: 13px; display: none; }
+  .run-result.show { display: block; }
+  .run-result.err { background: color-mix(in srgb, var(--bad) 10%, transparent); }
+  .run-result .rr-grid { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 6px;
+                         font-variant-numeric: tabular-nums; }
+  .run-result b { font-weight: 700; }
+
+  .banner { display: flex; align-items: center; gap: 8px; font-size: 13px;
+            font-weight: 600; margin-bottom: 10px; }
+  .banner.pass { color: var(--good-text); }
+  .banner.fail { color: var(--bad); }
+
+  .chart-box { position: relative; }
+  .chart-box svg { width: 100%; height: auto; display: block; }
+  .grid-line { stroke: var(--grid); stroke-width: 1; }
+  .axis-line { stroke: var(--axis); stroke-width: 1; }
+  .tick-text { fill: var(--ink-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .x-label { fill: var(--ink-2); font-size: 12.5px; font-weight: 600; }
+  .bar { fill: var(--series); }
+  .bar:hover { fill: var(--series-strong, #1c5cab); }
+  .bar-value { fill: var(--ink-2); font-size: 11.5px; font-weight: 600;
+                font-variant-numeric: tabular-nums; }
+  .budget-line { stroke: var(--budget); stroke-width: 2; stroke-dasharray: 7 5; }
+  .budget-label { fill: var(--ink-2); font-size: 12px; font-weight: 600; }
+  .band-hit { fill: transparent; cursor: pointer; }
+  .chart-tip { position: absolute; pointer-events: none; opacity: 0;
+               transition: opacity 0.12s; background: var(--surface-2);
+               border: 1px solid var(--ring); border-radius: 8px;
+               box-shadow: 0 6px 22px rgba(0,0,0,0.18);
+               padding: 9px 11px; font-size: 12px; min-width: 178px; z-index: 5; }
+  .chart-tip.show { opacity: 1; }
+  .chart-tip .tt-title { font-weight: 700; margin-bottom: 4px; }
+  .chart-tip .tt-row { display: flex; justify-content: space-between; gap: 14px;
+                       color: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .chart-tip .tt-row b { color: var(--ink); font-weight: 600; }
+
+  .table-scroll { overflow-x: auto; }
+  table.grid { width: 100%; border-collapse: collapse; font-size: 12.8px; }
+  table.grid th { text-align: left; color: var(--ink-3); font-weight: 600;
+                  padding: 8px 10px; border-bottom: 1px solid var(--axis);
+                  white-space: nowrap; }
+  table.grid td { padding: 8px 10px; border-bottom: 1px solid var(--grid);
+                  white-space: nowrap; }
+  table.grid tbody tr:hover { background: var(--series-soft); }
+  table.grid .num { text-align: right; font-variant-numeric: tabular-nums; }
+  table.grid th.num { text-align: right; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+          font-size: 12px; }
+  .badge { display: inline-flex; align-items: center; gap: 5px; border-radius: 999px;
+           padding: 2px 9px; font-size: 11.5px; font-weight: 700; }
+  .badge.ok { color: var(--good-text);
+              background: color-mix(in srgb, var(--good) 13%, transparent); }
+  .badge.no { color: var(--bad);
+              background: color-mix(in srgb, var(--bad) 12%, transparent); }
+  .src-tag { color: var(--ink-2); border: 1px solid var(--ring); border-radius: 6px;
+             padding: 1px 7px; font-size: 11.5px; }
+  .empty-row td { text-align: center; color: var(--ink-3); padding: 26px 10px; }
+  footer { color: var(--ink-3); font-size: 12.5px; margin-top: 6px; }
+  footer code { background: var(--surface); border: 1px solid var(--ring);
+                border-radius: 5px; padding: 1px 6px; font-size: 11.5px; }
+  .api-links a { margin-right: 14px; font-size: 12.5px; }
+  @media (max-width: 640px) {
+    h1 { font-size: 19px; }
+    .tile .value { font-size: 23px; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>批量 popcount 基准台 <span style="color:var(--ink-3);font-weight:500;font-size:15px;">/ mini-perf-lab4 · perf5</span></h1>
+      <p class="sub">服务端编解码路径上的 32 位位计数：整批两次封送 · 硬件 POPCNT 内核 · 结果落基准表 · 接口取数</p>
+    </div>
+    <div class="head-actions">
+      <span class="pill" id="health-pill"><span class="dot" id="health-dot"></span><span id="health-text">连接中…</span></span>
+      <button class="icon-btn" id="theme-btn" type="button" aria-label="切换深浅色">🌓 主题</button>
+      <button class="icon-btn" id="refresh-btn" type="button">↻ 刷新</button>
+    </div>
+  </header>
+
+  <section class="tiles" aria-label="关键指标">
+    <div class="tile">
+      <div class="label">100 万整数 · 端到端耗时</div>
+      <div class="value" id="tile-1m-e2e">—</div>
+      <div class="note" id="tile-1m-note">预算 ≤ 2.000 ms</div>
+    </div>
+    <div class="tile">
+      <div class="label">每词 C 内核成本</div>
+      <div class="value" id="tile-ns">—</div>
+      <div class="note" id="tile-ns-note">预算 ≤ 2.0 ns/词</div>
+    </div>
+    <div class="tile">
+      <div class="label">整批封送次数</div>
+      <div class="value">2 <span style="font-size:15px;color:var(--ink-3);font-weight:500;">次</span></div>
+      <div class="note">1 次输入交入 + 1 次输出交回 · 仅 1 次 C 调用</div>
+    </div>
+    <div class="tile">
+      <div class="label">C 内核 / 基准库</div>
+      <div class="value mono" id="tile-kernel">—</div>
+      <div class="note" id="tile-db">bench/benchmark.db</div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>运行一批</h2>
+    <p class="desc">选择规模与数据形态，调用 <code>POST /api/popcount</code> 在服务端跑完整批量路径，结果写入基准表并刷新下表。负数按 32 位补码表示计数。</p>
+    <form class="controls" id="run-form">
+      <div class="field">
+        <label for="pat-select">数据形态</label>
+        <select id="pat-select">
+          <option value="mixed">随机混合（注入 0 / 全一等边界）</option>
+          <option value="zero">全 0</option>
+          <option value="ones">全 1（0xFFFFFFFF）</option>
+          <option value="alt">交替 0x5555… / 0xAAAA…</option>
+          <option value="boundary">边界值循环</option>
+          <option value="negative">负数补码词</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="size-select">批次规模 n</label>
+        <select id="size-select">
+          <option value="10000">1 万（10,000）</option>
+          <option value="100000">10 万（100,000）</option>
+          <option value="1000000" selected>100 万（1,000,000）</option>
+          <option value="10000000">1000 万（10,000,000）</option>
+        </select>
+      </div>
+      <button class="primary" type="submit" id="run-btn">运行批次并落库</button>
+    </form>
+    <div class="run-result" id="run-result" role="status" aria-live="polite"></div>
+  </section>
+
+  <section class="card">
+    <h2>四档规模每词耗时 vs 2 ns 预算线</h2>
+    <p class="desc">数据来自基准表中 <code>bench/bench_popcount.py</code> 的四档验收点（<code>source=bench, pattern=mixed</code>）；柱高为端到端 API 每词纳秒数，虚线为任务书 2 ns/词上限。悬停查看明细。</p>
+    <div class="banner" id="chart-banner"></div>
+    <div class="chart-box" id="chart-box">
+      <svg id="chart" viewBox="0 0 760 380" role="img"
+           aria-label="1万到1000万四档规模的每词耗时柱状图，预算线为2纳秒"></svg>
+      <div class="chart-tip" id="chart-tip"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>基准表批次 <span style="color:var(--ink-3);font-weight:400;font-size:13px;">benchmark_batch · 每批数了多少位</span></h2>
+    <p class="desc">
+      接口：<span class="api-links">
+        <a href="/api/batches?limit=100" target="_blank" rel="noopener">GET /api/batches</a>
+        <a href="/api/summary" target="_blank" rel="noopener">GET /api/summary</a>
+        <a href="/api/health" target="_blank" rel="noopener">GET /api/health</a>
+      </span>
+      <button class="icon-btn" id="table-refresh-btn" type="button" style="margin-left:8px;">刷新表格</button>
+    </p>
+    <div class="table-scroll">
+      <table class="grid">
+        <thead>
+          <tr>
+            <th>时间</th><th>来源</th><th>模式</th>
+            <th class="num">n（词）</th><th class="num">总置位数</th><th class="num">平均位/词</th>
+            <th class="num">端到端</th><th class="num">ns/词</th><th class="num">封送</th>
+            <th>状态</th>
+          </tr>
+        </thead>
+        <tbody id="batch-tbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer>
+    验收命令：<code>make check</code>（C 测试 + Python 契约/接口测试 + 阈值基准）；
+    单独跑基准：<code>python3 bench/bench_popcount.py</code>；
+    命令行取数：<code>python3 bench/report.py</code>；
+    启动本服务：<code>python3 server/app.py --port 8765</code>。
+    正确性口径：与 32 步逐位判断完全一致，覆盖 0 / 0xFFFFFFFF / 单 bit / 负数补码。
+  </footer>
+</div>
+
+<script>
+(function () {
+  "use strict";
+  var SIZE_LABELS = {10000: "1 万", 100000: "10 万", 1000000: "100 万", 10000000: "1000 万"};
+  var BUDGET_NS = 2.0;
+  var SVG_NS = "http://www.w3.org/2000/svg";
+
+  var els = {
+    healthDot: document.getElementById("health-dot"),
+    healthText: document.getElementById("health-text"),
+    themeBtn: document.getElementById("theme-btn"),
+    refreshBtn: document.getElementById("refresh-btn"),
+    form: document.getElementById("run-form"),
+    pat: document.getElementById("pat-select"),
+    size: document.getElementById("size-select"),
+    runBtn: document.getElementById("run-btn"),
+    runResult: document.getElementById("run-result"),
+    banner: document.getElementById("chart-banner"),
+    chart: document.getElementById("chart"),
+    tip: document.getElementById("chart-tip"),
+    tbody: document.getElementById("batch-tbody"),
+    tableRefresh: document.getElementById("table-refresh-btn"),
+    tile1m: document.getElementById("tile-1m-e2e"),
+    tile1mNote: document.getElementById("tile-1m-note"),
+    tileNs: document.getElementById("tile-ns"),
+    tileNsNote: document.getElementById("tile-ns-note"),
+    tileKernel: document.getElementById("tile-kernel"),
+    tileDb: document.getElementById("tile-db")
+  };
+
+  /* ---------- 主题 ---------- */
+  var root = document.documentElement;
+  try {
+    var urlTheme = new URLSearchParams(location.search).get("theme");
+    var savedTheme = localStorage.getItem("p4-theme");
+    if (urlTheme === "light" || urlTheme === "dark") root.dataset.theme = urlTheme;
+    else if (savedTheme === "light" || savedTheme === "dark") root.dataset.theme = savedTheme;
+    else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)
+      root.dataset.theme = "dark";
+  } catch (e) { /* localStorage/URL 不可用时跟随系统 */ }
+  els.themeBtn.addEventListener("click", function () {
+    var next = root.dataset.theme === "dark" ? "light" : "dark";
+    root.dataset.theme = next;
+    try { localStorage.setItem("p4-theme", next); } catch (e) {}
+  });
+
+  /* ---------- 工具 ---------- */
+  function fmtInt(x) { return (x == null ? "—" : Number(x).toLocaleString("en-US")); }
+  function fmtMs(ms) {
+    if (ms == null) return "—";
+    if (ms >= 1000) return (ms / 1000).toFixed(3) + " s";
+    if (ms >= 1) return ms.toFixed(3) + " ms";
+    return (ms * 1000).toFixed(1) + " µs";
+  }
+  function e2eNs(row) {
+    if (row.e2e_ns_per_elem != null) return row.e2e_ns_per_elem;
+    if (row.e2e_ms != null && row.n) return row.e2e_ms * 1e6 / row.n;
+    return null;
+  }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return {"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c];
+    });
+  }
+  function apiGet(url) {
+    return fetch(url, { headers: { "Accept": "application/json" } })
+      .then(function (r) {
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        return r.json();
+      });
+  }
+  function apiPost(url, obj) {
+    return fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Accept": "application/json" },
+      body: JSON.stringify(obj)
+    }).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok) throw new Error(j.error || ("HTTP " + r.status));
+        return j;
+      });
+    });
+  }
+
+  /* ---------- 健康 / 指标卡 ---------- */
+  function renderHealth(h) {
+    if (!h) {
+      els.healthDot.className = "dot bad";
+      els.healthText.textContent = "服务不可达";
+      return;
+    }
+    els.healthDot.className = "dot good";
+    els.healthText.textContent = "内核 " + h.kernel + " · 阈值 " + h.budget_ns_per_elem + " ns/词";
+    els.tileKernel.textContent = h.kernel || "—";
+    if (h.db) {
+      var parts = String(h.db).split(/[\\/]/);
+      els.tileDb.textContent = parts.slice(-2).join("/");
+    }
+  }
+
+  function renderTiles(points) {
+    var p1m = null;
+    points.forEach(function (p) { if (p.n === 1000000 && p.pattern === "mixed") p1m = p; });
+    if (!p1m && points.length) p1m = points[points.length - 1];
+    if (p1m) {
+      els.tile1m.textContent = fmtMs(p1m.e2e_ms);
+      var ok1m = p1m.ok && p1m.e2e_ms <= 2.0;
+      els.tile1mNote.textContent = "预算 ≤ 2.000 ms · " + (ok1m ? "达标 ✓" : "不达标 ✗");
+      els.tile1mNote.className = "note " + (ok1m ? "ok" : "");
+      var kns = p1m.ns_per_elem != null ? p1m.ns_per_elem : e2eNs(p1m);
+      els.tileNs.textContent = kns != null ? kns.toFixed(2) + " ns" : "—";
+      var nsOk = kns <= BUDGET_NS;
+      els.tileNsNote.textContent = "预算 ≤ 2.0 ns/词 · " + (nsOk ? "达标 ✓" : "不达标 ✗");
+      els.tileNsNote.className = "note " + (nsOk ? "ok" : "");
+    }
+  }
+
+  /* ---------- 图表 ---------- */
+  var CH = { W: 760, H: 380, L: 56, R: 736, T: 46, B: 330, YMAX: 2.2 };
+
+  function svgEl(name, attrs) {
+    var n = document.createElementNS(SVG_NS, name);
+    Object.keys(attrs || {}).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    return n;
+  }
+  function roundedTopPath(x, yTop, w, yBase, r) {
+    r = Math.max(0, Math.min(r, w / 2, yBase - yTop));
+    return "M " + x + " " + yBase +
+           " L " + x + " " + (yTop + r) +
+           " Q " + x + " " + yTop + " " + (x + r) + " " + yTop +
+           " L " + (x + w - r) + " " + yTop +
+           " Q " + (x + w) + " " + yTop + " " + (x + w) + " " + (yTop + r) +
+           " L " + (x + w) + " " + yBase + " Z";
+  }
+  function yScale(v) { return CH.B - (Math.max(0, v) / CH.YMAX) * (CH.B - CH.T); }
+
+  function showTip(html, x, y) {
+    els.tip.innerHTML = html;
+    els.tip.classList.add("show");
+    var box = document.getElementById("chart-box").getBoundingClientRect();
+    var tw = els.tip.offsetWidth, th = els.tip.offsetHeight;
+    var left = x - box.left + 14;
+    var top = y - box.top - th - 10;
+    if (left + tw > box.width - 4) left = x - box.left - tw - 14;
+    if (top < 4) top = y - box.top + 16;
+    els.tip.style.left = Math.max(4, left) + "px";
+    els.tip.style.top = Math.max(4, top) + "px";
+  }
+  function hideTip() { els.tip.classList.remove("show"); }
+
+  function renderChart(points) {
+    while (els.chart.firstChild) els.chart.removeChild(els.chart.firstChild);
+    hideTip();
+
+    // 网格 + Y 轴刻度
+    [0, 0.5, 1.0, 1.5, 2.0].forEach(function (t) {
+      var y = yScale(t);
+      els.chart.appendChild(svgEl("line", { x1: CH.L, y1: y, x2: CH.R, y2: y, class: "grid-line" }));
+      var tx = svgEl("text", { x: CH.L - 9, y: y + 4, "text-anchor": "end", class: "tick-text" });
+      tx.textContent = t.toFixed(1);
+      els.chart.appendChild(tx);
+    });
+    els.chart.appendChild(svgEl("line", { x1: CH.L, y1: CH.T, x2: CH.L, y2: CH.B, class: "axis-line" }));
+    els.chart.appendChild(svgEl("line", { x1: CH.L, y1: CH.B, x2: CH.R, y2: CH.B, class: "axis-line" }));
+    var yTitle = svgEl("text", { x: CH.L, y: CH.T - 15, class: "tick-text" });
+    yTitle.textContent = "单位：端到端 ns/词（柱顶为实测值）";
+    els.chart.appendChild(yTitle);
+
+    // 预算线 + 直接标签（带同色短线段作为颜色标记，文字用次级墨色）
+    var yb = yScale(BUDGET_NS);
+    els.chart.appendChild(svgEl("line", { x1: CH.L, y1: yb, x2: CH.R, y2: yb, class: "budget-line" }));
+    var labelGroup = svgEl("g", {});
+    labelGroup.appendChild(svgEl("line", { x1: CH.R - 150, y1: yb - 9, x2: CH.R - 126, y2: yb - 9, class: "budget-line" }));
+    var bl = svgEl("text", { x: CH.R - 120, y: yb - 5, class: "budget-label" });
+    bl.textContent = "预算上限 2.0 ns/词";
+    labelGroup.appendChild(bl);
+    els.chart.appendChild(labelGroup);
+
+    if (!points.length) {
+      var empty = svgEl("text", { x: (CH.L + CH.R) / 2, y: (CH.T + CH.B) / 2,
+                                 "text-anchor": "middle", class: "x-label" });
+      empty.textContent = "暂无验收点：运行 make bench-batch，或在上方运行一批";
+      els.chart.appendChild(empty);
+      els.banner.textContent = "";
+      els.banner.className = "banner";
+      return;
+    }
+
+    var data = points.slice().sort(function (a, b) { return a.n - b.n; });
+    var band = (CH.R - CH.L) / data.length;
+    var barW = Math.min(64, band * 0.42);
+
+    var allPass = true;
+    data.forEach(function (p, i) {
+      var ns = e2eNs(p);
+      if (ns == null) return;
+      if (!(p.ok && ns <= BUDGET_NS)) allPass = false;
+      var x = CH.L + i * band + (band - barW) / 2;
+      var yTop = yScale(ns);
+      var path = svgEl("path", { d: roundedTopPath(x, yTop, barW, CH.B, 4), class: "bar" });
+      els.chart.appendChild(path);
+
+      var vl = svgEl("text", { x: x + barW / 2, y: yTop - 7, "text-anchor": "middle", class: "bar-value" });
+      vl.textContent = ns.toFixed(2);
+      els.chart.appendChild(vl);
+
+      var xl = svgEl("text", { x: x + barW / 2, y: CH.B + 24, "text-anchor": "middle", class: "x-label" });
+      xl.textContent = SIZE_LABELS[p.n] || fmtInt(p.n);
+      els.chart.appendChild(xl);
+      var xl2 = svgEl("text", { x: x + barW / 2, y: CH.B + 40, "text-anchor": "middle", class: "tick-text" });
+      xl2.textContent = fmtInt(p.n) + " 词";
+      els.chart.appendChild(xl2);
+
+      // 悬停热区（大于柱体）
+      var hit = svgEl("rect", { x: CH.L + i * band, y: CH.T, width: band, height: CH.B - CH.T, class: "band-hit" });
+      var tipHtml =
+        '<div class="tt-title">' + esc(SIZE_LABELS[p.n] || p.n) + ' 规模</div>' +
+        ttRow("n", fmtInt(p.n)) +
+        ttRow("总置位数", fmtInt(p.total_bits)) +
+        ttRow("端到端", fmtMs(p.e2e_ms)) +
+        ttRow("每词", (ns != null ? ns.toFixed(3) + " ns" : "—")) +
+        ttRow("内核", esc(p.kernel || "—")) +
+        ttRow("状态", p.ok ? "达标" : "不达标");
+      hit.addEventListener("mousemove", function (ev) {
+        showTip(tipHtml, ev.clientX, ev.clientY);
+      });
+      hit.addEventListener("mouseleave", hideTip);
+      els.chart.appendChild(hit);
+    });
+
+    els.banner.textContent = allPass
+      ? "✓ 四档规模（1 万 → 1000 万）端到端每词均 ≤ 2 ns，且 100 万 ≪ 2 ms"
+      : "⚠ 存在未达标档位，见下表与基准输出";
+    els.banner.className = "banner " + (allPass ? "pass" : "fail");
+  }
+  function ttRow(k, v) {
+    return '<div class="tt-row"><span>' + k + '</span><b>' + v + "</b></div>";
+  }
+
+  /* ---------- 表格 ---------- */
+  function renderTable(rows) {
+    if (!rows.length) {
+      els.tbody.innerHTML = '<tr class="empty-row"><td colspan="10">基准表暂无记录</td></tr>';
+      return;
+    }
+    els.tbody.innerHTML = rows.map(function (r) {
+      var ns = e2eNs(r);
+      var status = r.ok
+        ? '<span class="badge ok"><span class="dot good"></span>达标</span>'
+        : '<span class="badge no"><span class="dot bad"></span>不达标</span>';
+      var correct = r.correct ? "✓" : "✗";
+      return "<tr>" +
+        '<td class="mono">' + esc(r.ts) + "</td>" +
+        '<td><span class="src-tag">' + esc(r.source || "—") + "</span></td>" +
+        "<td>" + esc(r.pattern || "—") + "</td>" +
+        '<td class="num">' + fmtInt(r.n) + "</td>" +
+        '<td class="num">' + fmtInt(r.total_bits) + "</td>" +
+        '<td class="num">' + (r.avg_bits_per_word != null ? r.avg_bits_per_word.toFixed(2) : "—") + "</td>" +
+        '<td class="num">' + fmtMs(r.e2e_ms) + "</td>" +
+        '<td class="num">' + (ns != null ? ns.toFixed(3) : "—") + "</td>" +
+        '<td class="num">' + (r.marshals == null ? "—" : esc(r.marshals)) + "</td>" +
+        '<td>' + status + ' <span title="与逐位判断/bit_count 核对" style="color:var(--ink-3)">' + correct + "</span></td>" +
+        "</tr>";
+    }).join("");
+  }
+
+  /* ---------- 数据刷新 ---------- */
+  function refreshAll() {
+    return Promise.all([
+      apiGet("/api/health").catch(function () { return null; }),
+      apiGet("/api/summary").catch(function () { return { points: [] }; }),
+      apiGet("/api/batches?limit=100").catch(function () { return { batches: [] }; })
+    ]).then(function (res) {
+      renderHealth(res[0]);
+      renderTiles(res[1].points || []);
+      renderChart(res[1].points || []);
+      renderTable(res[2].batches || []);
+    }).catch(function (e) {
+      els.healthDot.className = "dot bad";
+      els.healthText.textContent = "接口请求失败：" + e.message;
+    });
+  }
+  function refreshTable() {
+    apiGet("/api/batches?limit=100").then(function (b) {
+      renderTable(b.batches || []);
+    }).catch(function () {});
+  }
+
+  /* ---------- 运行批次 ---------- */
+  els.form.addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var n = parseInt(els.size.value, 10);
+    var pattern = els.pat.value;
+    els.runBtn.disabled = true;
+    els.runResult.className = "run-result show";
+    els.runResult.innerHTML = "正在运行 " + fmtInt(n) + " 词（" + esc(pattern) + "）…";
+    apiPost("/api/popcount", { n: n, pattern: pattern })
+      .then(function (r) {
+        var cls = r.ok ? "show" : "show err";
+        els.runResult.className = "run-result " + cls;
+        els.runResult.innerHTML =
+          "<div><b>批次 #" + r.id + "</b> 已写入基准表（source=" + esc(r.source) + "，" +
+          esc(r.pattern) + "，内核 " + esc(r.kernel) + "）</div>" +
+          '<div class="rr-grid">' +
+            "<span>n = <b>" + fmtInt(r.n) + "</b></span>" +
+            "<span>总置位数 = <b>" + fmtInt(r.total_bits) + "</b></span>" +
+            "<span>平均 = <b>" + (r.avg_bits_per_word != null ? r.avg_bits_per_word.toFixed(4) : "—") + "</b> 位/词</span>" +
+            "<span>端到端 = <b>" + fmtMs(r.elapsed_ms) + "</b></span>" +
+            "<span>每词 = <b>" + (r.ns_per_elem != null ? r.ns_per_elem.toFixed(3) + " ns" : "—") + "</b></span>" +
+            "<span>封送 = <b>" + r.marshals + "</b></span>" +
+            "<span>正确性 = <b>" + (r.correct ? "✓ 一致" : "✗ 不一致") + "</b></span>" +
+            "<span>状态 = <b>" + (r.ok ? "达标" : "未达标") + "</b></span>" +
+          "</div>";
+        return refreshAll();
+      })
+      .catch(function (err) {
+        els.runResult.className = "run-result show err";
+        els.runResult.textContent = "运行失败：" + err.message;
+      })
+      .then(function () { els.runBtn.disabled = false; });
+  });
+
+  els.refreshBtn.addEventListener("click", refreshAll);
+  els.tableRefresh.addEventListener("click", refreshTable);
+
+  refreshAll();
+  setInterval(refreshTable, 5000);
+})();
+</script>
+</body>
+</html>

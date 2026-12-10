@@ -3,3 +3,6 @@ build/
 *.so
 *.d
 __pycache__/
+bench/benchmark.db
+bench/benchmark.db-journal
+bench/last_run.json
