@@ -81,4 +81,37 @@ uint32_t p4_gray_to_bin(uint32_t g);
 unsigned p4_bit_width(uint32_t x);
 unsigned p4_popcount64(uint64_t x);
 
+/* ---- 字节序快路径（bswap32 性能验收） ----
+ * 单值内核：GCC/Clang 下走 __builtin_bswap32，x86-64 生成单条 bswap，
+ * 其它架构生成等价的字节反转序列；C 热路径直接用内联版本可省一次 ABI 调用。 */
+static inline uint32_t p4_bswap32_kernel(uint32_t x) {
+#if defined(__GNUC__) || defined(__clang__)
+    return __builtin_bswap32(x);
+#else
+    return ((x & 0x000000FFu) << 24) | ((x & 0x0000FF00u) << 8)
+         | ((x & 0x00FF0000u) >> 8) | ((x & 0xFF000000u) >> 24);
+#endif
+}
+
+/* 导出的 ABI 单值版本（ctypes / 其它翻译单元调用），语义与 p4_bswap32_kernel 一致 */
+uint32_t p4_bswap32(uint32_t x);
+
+/* 批量原地翻转 n 个 uint32（n 是“值”的个数，不是字节数）。
+ * 运行时按 CPU 能力分派 SSSE3 pshufb（16 字节/轮）或展开标量 bswap。 */
+void p4_bswap32_array(uint32_t *p, size_t n);
+
+/* 始终走标量 bswap 的批量版本（可移植回退路径，也用于基准对照） */
+void p4_bswap32_array_scalar(uint32_t *p, size_t n);
+
+/* 字节缓冲区版本：len 必须是 4 的倍数。
+ * 返回 0 成功；-1 空指针；-2 长度不是 4 的倍数。 */
+int p4_bswap32_bytes_inplace(uint8_t *buf, size_t len);
+
+/* 拷贝翻转：in -> out，len 必须是 4 的倍数；in 与 out 不得同址（同址用 inplace）。
+ * 返回码同 p4_bswap32_bytes_inplace。 */
+int p4_bswap32_bytes_copy(const uint8_t *in, size_t len, uint8_t *out);
+
+/* 批量快路径是否使用了 SSSE3 SIMD（1=是，0=标量回退） */
+int p4_bswap32_fast_path(void);
+
 #endif
