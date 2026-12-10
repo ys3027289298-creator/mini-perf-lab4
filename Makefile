@@ -20,10 +20,21 @@ build/$(MODE)/test_perf4: tests/test_perf4.c build/$(MODE)/perf4.o | build/$(MOD
 test: all
 	./build/$(MODE)/test_perf4
 
+test-py: all
+	python3 -m unittest discover -s tests -p 'test_*.py' -v
+
+test-all: test test-py
+
 bench: all
 	python3 bench/bench.py
+
+accept: all
+	python3 bench/checksum_acceptance.py
+
+serve: all
+	python3 server/app.py
 
 clean:
 	rm -rf build
 
-.PHONY: all test bench clean
+.PHONY: all test test-py test-all bench accept serve clean

@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CRC32 校验值服务 · 整批查表内核</title>
+<style>
+  :root {
+    --bg:#0f1420; --panel:#171e2e; --panel2:#1d2639; --line:#2a3550;
+    --txt:#e6ebf5; --muted:#93a0bb; --accent:#5b8cff; --ok:#34d399;
+    --bad:#f87171; --warn:#fbbf24; --mono:"SFMono-Regular",Consolas,"Liberation Mono",monospace;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt);
+    font:14px/1.55 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  header { padding:20px 28px 14px; border-bottom:1px solid var(--line);
+    background:linear-gradient(180deg,#16203a,#0f1420); }
+  header h1 { margin:0 0 4px; font-size:20px; }
+  header p { margin:0; color:var(--muted); font-size:13px; }
+  .wrap { max-width:1180px; margin:0 auto; padding:20px 28px 60px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  @media (max-width:900px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px;
+    padding:16px 18px; margin-bottom:18px; }
+  .card h2 { margin:0 0 12px; font-size:15px; display:flex; align-items:center; gap:8px; }
+  .card h2 .tag { font-size:11px; color:var(--muted); font-weight:400; }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  textarea, input[type=text], select { width:100%; background:var(--panel2); color:var(--txt);
+    border:1px solid var(--line); border-radius:8px; padding:8px 10px; font-family:var(--mono);
+    font-size:13px; }
+  textarea { min-height:64px; resize:vertical; word-break:break-all; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; }
+  .row > div { flex:1; min-width:120px; }
+  button { background:var(--accent); color:#fff; border:0; border-radius:8px; padding:9px 16px;
+    font-size:13px; cursor:pointer; font-weight:600; }
+  button.secondary { background:var(--panel2); border:1px solid var(--line); color:var(--txt); font-weight:400; }
+  button:hover { filter:brightness(1.1); }
+  button:disabled { opacity:.5; cursor:wait; }
+  .result { margin-top:12px; background:var(--panel2); border:1px solid var(--line);
+    border-radius:8px; padding:12px 14px; display:none; }
+  .result.show { display:block; }
+  .crc { font-family:var(--mono); font-size:22px; font-weight:700; letter-spacing:1px; }
+  .crc small { font-size:12px; color:var(--muted); font-weight:400; margin-left:8px; }
+  .metrics { display:flex; gap:18px; flex-wrap:wrap; margin-top:8px; color:var(--muted); font-size:12px; }
+  .metrics b { color:var(--txt); font-family:var(--mono); }
+  table { width:100%; border-collapse:collapse; font-size:12.5px; margin-top:8px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:600; position:sticky; top:0; background:var(--panel); }
+  td.num, th.num { text-align:right; font-family:var(--mono); }
+  .tablebox { max-height:340px; overflow:auto; border:1px solid var(--line); border-radius:8px; }
+  .chip { display:inline-block; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:600; }
+  .chip.pass { background:rgba(52,211,153,.14); color:var(--ok); border:1px solid rgba(52,211,153,.4); }
+  .chip.fail { background:rgba(248,113,113,.14); color:var(--bad); border:1px solid rgba(248,113,113,.4); }
+  .chip.pending { background:rgba(147,160,187,.12); color:var(--muted); border:1px solid var(--line); }
+  .checklist { list-style:none; padding:0; margin:0; }
+  .checklist li { display:flex; gap:10px; align-items:flex-start; padding:7px 0;
+    border-bottom:1px dashed var(--line); font-size:13px; }
+  .checklist li:last-child { border-bottom:0; }
+  .checklist .cid { font-family:var(--mono); color:var(--accent); font-weight:700; min-width:26px; }
+  .checklist .detail { color:var(--muted); font-size:12px; word-break:break-all; }
+  .err { color:var(--bad); margin-top:8px; font-size:12.5px; display:none; }
+  .err.show { display:block; }
+  .hint { color:var(--muted); font-size:12px; margin-top:6px; }
+  .bar { height:6px; background:var(--panel2); border-radius:3px; overflow:hidden; margin-top:4px; }
+  .bar > i { display:block; height:100%; background:var(--ok); }
+  .health { font-size:12px; color:var(--muted); font-family:var(--mono); }
+  .spacer { flex:1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>CRC32 校验值服务 <span class="chip pass">整批查表 · ctypes 两次封送</span></h1>
+  <p>服务端编解码路径 · 结果落 SQLite 校验表 · 前端按接口查看每块的值 ｜ 内核：编译期 256 项常量表，与逐位实现完全一致</p>
+</header>
+<div class="wrap">
+  <div class="card">
+    <h2>运行状态 <span class="tag" id="health-tag">加载中…</span>
+      <span class="spacer"></span>
+      <button class="secondary" id="btn-refresh-all">刷新验收与落库</button>
+    </h2>
+    <div class="health" id="health">/api/health …</div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>① 整段校验 <span class="tag">POST /api/checksum</span></h2>
+      <label>输入字节的 hex（奇数长度或含非法字符会报错）</label>
+      <textarea id="hex-input" placeholder="例如 313233343536373839 （= 123456789，标准 CRC32 = cbf43926）">313233343536373839</textarea>
+      <div class="row">
+        <div style="flex:0 0 auto">
+          <button id="btn-whole">计算校验值</button>
+        </div>
+        <div style="flex:0 0 auto">
+          <button class="secondary" data-fill="std">标准向量</button>
+          <button class="secondary" data-fill="n7zero">7 个 0x00</button>
+          <button class="secondary" data-fill="empty">空输入</button>
+        </div>
+      </div>
+      <div class="err" id="whole-err"></div>
+      <div class="result" id="whole-result">
+        <div class="crc" id="whole-crc">— <small id="whole-dec"></small></div>
+        <div class="metrics">
+          <span>长度 <b id="whole-len"></b> B</span>
+          <span>内核+封送耗时 <b id="whole-ms"></b> ms</span>
+          <span>封送 <b id="whole-cross"></b> 次</span>
+          <span>批次 <b id="whole-bid"></b></span>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>② 整批分块 · 每块一个值 <span class="tag">POST /api/blocks（一次 C 调用）</span></h2>
+      <div class="row">
+        <div>
+          <label>数据规模</label>
+          <select id="blk-size">
+            <option value="1024">1 KB</option>
+            <option value="65536">64 KB</option>
+            <option value="1048576" selected>1 MB</option>
+            <option value="10485760">10 MB</option>
+          </select>
+        </div>
+        <div>
+          <label>数据模式</label>
+          <select id="blk-pattern">
+            <option value="seq" selected>顺序 (i*37 mod 256)</option>
+            <option value="zero">全 0x00</option>
+            <option value="ff">全 0xFF</option>
+            <option value="rand">确定性伪随机</option>
+          </select>
+        </div>
+        <div>
+          <label>块长</label>
+          <select id="blk-bs">
+            <option value="512">512 B</option>
+            <option value="4096" selected>4096 B</option>
+            <option value="8192">8192 B</option>
+            <option value="65536">64 KB</option>
+            <option value="7">7 B（边界）</option>
+          </select>
+        </div>
+        <div style="flex:0 0 auto">
+          <button id="btn-blocks">整批计算并落表</button>
+        </div>
+      </div>
+      <div class="err" id="blocks-err"></div>
+      <div class="result" id="blocks-result">
+        <div class="metrics">
+          <span>总长度 <b id="blk-total"></b></span>
+          <span>块数 <b id="blk-n"></b></span>
+          <span>耗时 <b id="blk-ms"></b> ms</span>
+          <span>封送 <b id="blk-cross"></b> 次</span>
+        </div>
+        <div class="tablebox" style="margin-top:10px">
+          <table>
+            <thead><tr><th class="num">#</th><th class="num">偏移</th><th class="num">块长</th><th>CRC32 (hex)</th></tr></thead>
+            <tbody id="blk-tbody"></tbody>
+          </table>
+        </div>
+        <div class="hint" id="blk-note"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>③ 八条验收判据 <span class="tag" id="acc-time">artifacts/checksum_acceptance.json</span></h2>
+    <ul class="checklist" id="acc-list"><li><span class="chip pending">待加载</span><span>运行 <code>python3 bench/checksum_acceptance.py</code> 后此处显示结果</span></li></ul>
+  </div>
+
+  <div class="card">
+    <h2>④ 校验表 · 最近每块的值 <span class="tag">GET /api/blocks</span>
+      <span class="spacer"></span>
+      <button class="secondary" id="btn-refresh-db">刷新</button>
+    </h2>
+    <div class="tablebox">
+      <table>
+        <thead><tr><th class="num">id</th><th>batch</th><th class="num">块#</th><th class="num">偏移</th><th class="num">长度</th><th>CRC32</th><th>时间</th></tr></thead>
+        <tbody id="db-tbody"><tr><td colspan="7" class="hint">加载中…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+function setErr(id, msg){ const e=$(id); e.textContent=msg||""; e.classList.toggle("show", !!msg); }
+function hexToBytes(hx){
+  hx = hx.trim();
+  if (hx.length % 2) throw new Error("hex 长度为奇数");
+  const out = new Uint8Array(hx.length/2);
+  for (let i=0;i<out.length;i++){
+    const b = parseInt(hx.substr(i*2,2),16);
+    if (Number.isNaN(b)) throw new Error("hex 含非法字符");
+    out[i]=b;
+  }
+  return out;
+}
+function makeData(n, pattern){
+  const a = new Uint8Array(n);
+  let seed = 20261210 >>> 0;
+  const rnd = () => { seed = (Math.imul(seed,1664525)+1013904223) >>> 0; return seed/4294967296; };
+  for (let i=0;i<n;i++){
+    if (pattern==="zero") a[i]=0;
+    else if (pattern==="ff") a[i]=255;
+    else if (pattern==="rand") a[i]=Math.floor(rnd()*256);
+    else a[i]=(i*37)%256;
+  }
+  return a;
+}
+async function fetchJSON(url, opts){
+  const r = await fetch(url, opts);
+  const j = await r.json().catch(()=>({error:"响应不是 JSON"}));
+  if (!r.ok) throw new Error(j.error || ("HTTP "+r.status));
+  return j;
+}
+
+document.querySelectorAll("[data-fill]").forEach(btn => btn.addEventListener("click", () => {
+  const k = btn.dataset.fill;
+  if (k==="std") $("hex-input").value = "313233343536373839";
+  if (k==="n7zero") $("hex-input").value = "00000000000000";
+  if (k==="empty") $("hex-input").value = "";
+}));
+
+$("btn-whole").addEventListener("click", async () => {
+  setErr("whole-err"); const btn=$("btn-whole"); btn.disabled=true;
+  try {
+    let bytes;
+    try { bytes = hexToBytes($("hex-input").value); } catch(e){ throw e; }
+    const j = await fetchJSON("/api/checksum", {
+      method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({hex: Array.from(bytes).map(b=>b.toString(16).padStart(2,"0")).join("")})
+    });
+    $("whole-result").classList.add("show");
+    $("whole-crc").firstChild.textContent = "0x"+j.hex;
+    $("whole-dec").textContent = "十进制 "+j.value;
+    $("whole-len").textContent = j.length;
+    $("whole-ms").textContent = j.elapsed_ms.toFixed(3);
+    $("whole-cross").textContent = j.marshal_crossings;
+    $("whole-bid").textContent = j.batch_id.slice(0,8);
+    refreshDB(); refreshSummary();
+  } catch(e){ setErr("whole-err", e.message); }
+  finally { btn.disabled=false; }
+});
+
+$("btn-blocks").addEventListener("click", async () => {
+  setErr("blocks-err"); const btn=$("btn-blocks"); btn.disabled=true;
+  $("blocks-result").classList.remove("show");
+  try {
+    const n = parseInt($("blk-size").value,10);
+    const bs = parseInt($("blk-bs").value,10);
+    const data = makeData(n, $("blk-pattern").value);
+    const j = await fetchJSON("/api/blocks?block_size="+bs, {
+      method:"POST", headers:{"Content-Type":"application/octet-stream"}, body: data
+    });
+    $("blocks-result").classList.add("show");
+    $("blk-total").textContent = j.length.toLocaleString();
+    $("blk-n").textContent = j.nblocks;
+    $("blk-ms").textContent = j.elapsed_ms.toFixed(3);
+    $("blk-cross").textContent = j.marshal_crossings;
+    const tb = $("blk-tbody"); tb.innerHTML="";
+    const maxRows = 500;
+    const rows = j.blocks.slice(0, maxRows);
+    for (const b of rows){
+      const tr=document.createElement("tr");
+      tr.innerHTML = `<td class="num">${b.index}</td><td class="num">${b.offset}</td>`+
+        `<td class="num">${b.length}</td><td style="font-family:var(--mono)">0x${b.hex}</td>`;
+      tb.appendChild(tr);
+    }
+    $("blk-note").textContent = j.nblocks > maxRows
+      ? `共 ${j.nblocks} 块，表格只显示前 ${maxRows} 块；全部值已写入校验表。`
+      : `共 ${j.nblocks} 块，全部列出。`;
+    refreshDB(); refreshSummary();
+  } catch(e){ setErr("blocks-err", e.message); }
+  finally { btn.disabled=false; }
+});
+
+async function refreshHealth(){
+  try {
+    const h = await fetchJSON("/api/health");
+    $("health-tag").innerHTML = '<span class="chip pass">服务正常</span>';
+    $("health").textContent = `lib=${h.lib} ｜ kernel=${h.kernel} ｜ C计数 whole=${h.c_stats.whole_calls} call/${h.c_stats.whole_bytes}B, blocks=${h.c_stats.block_calls} call/${h.c_stats.block_values} values ｜ 账本封送=${h.ledger.marshal_crossings} ｜ 表=${JSON.stringify(h.db)}`;
+  } catch(e){ $("health-tag").innerHTML='<span class="chip fail">服务异常</span>'; $("health").textContent=e.message; }
+}
+async function refreshDB(){
+  try {
+    const j = await fetchJSON("/api/blocks?limit=100");
+    const tb=$("db-tbody"); tb.innerHTML="";
+    if (!j.blocks.length){ tb.innerHTML='<tr><td colspan="7" class="hint">校验表还没有块记录</td></tr>'; return; }
+    for (const r of j.blocks){
+      const tr=document.createElement("tr");
+      tr.innerHTML=`<td class="num">${r.id}</td><td>${String(r.batch_id).slice(0,8)}</td>`+
+        `<td class="num">${r.block_index}</td><td class="num">${r.block_offset}</td>`+
+        `<td class="num">${r.block_len}</td><td style="font-family:var(--mono)">0x${(r.crc32>>>0).toString(16).padStart(8,"0")}</td>`+
+        `<td>${r.created_at}</td>`;
+      tb.appendChild(tr);
+    }
+  } catch(e){ $("db-tbody").innerHTML='<tr><td colspan="7" class="err show">'+e.message+"</td></tr>"; }
+}
+async function refreshSummary(){
+  try {
+    const j = await fetchJSON("/api/summary");
+    const acc = j.acceptance;
+    const ul=$("acc-list"); ul.innerHTML="";
+    if (!acc){
+      ul.innerHTML='<li><span class="chip pending">未生成</span><span>运行 <code>python3 bench/checksum_acceptance.py</code></span></li>';
+      return;
+    }
+    $("acc-time").textContent = "生成于 "+(acc.generated_at||"?")+" ｜ all_pass="+(acc.all_pass?"true":"false");
+    for (const c of acc.checks){
+      const li=document.createElement("li");
+      li.innerHTML=`<span class="cid">${c.id}</span>`+
+        `<span class="chip ${c.ok?"pass":"fail"}">${c.ok?"PASS":"FAIL"}</span>`+
+        `<span>${c.name}<div class="detail">${c.detail||""}</div></span>`;
+      ul.appendChild(li);
+    }
+  } catch(e){ /* 静默：验收面板非关键 */ }
+}
+$("btn-refresh-db").addEventListener("click", refreshDB);
+$("btn-refresh-all").addEventListener("click", () => { refreshHealth(); refreshDB(); refreshSummary(); });
+refreshHealth(); refreshDB(); refreshSummary();
+setInterval(refreshHealth, 15000);
+</script>
+</body>
+</html>

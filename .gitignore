@@ -3,3 +3,6 @@ build/
 *.so
 *.d
 __pycache__/
+server/data/
+*.db
+*.db-journal

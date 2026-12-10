@@ -20,6 +20,10 @@ size_t p4_bitmap_and(const uint8_t *a, const uint8_t *b, uint8_t *out, size_t nb
 
 uint32_t p4_crc32(const uint8_t *p, size_t n);
 uint32_t p4_crc32_slow(const uint8_t *p, size_t n);
+size_t   p4_crc32_blocks(const uint8_t *p, size_t n, size_t block, uint32_t *out, size_t cap);
+void     p4_crc32_reset_stats(void);
+void     p4_crc32_stats(uint64_t *batches, uint64_t *bytes,
+                       uint64_t *block_batches, uint64_t *block_values);
 uint32_t p4_adler32(const uint8_t *p, size_t n);
 uint32_t p4_murmur_mix(uint32_t h);
 
