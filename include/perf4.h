@@ -13,6 +13,9 @@ unsigned p4_next_pow2(unsigned x);
 int      p4_is_pow2(unsigned x);
 
 size_t p4_bitmap_count(const uint8_t *bm, size_t nbits);
+size_t p4_bitmap_count_fast(const uint8_t *bm, size_t nbits);
+size_t p4_bitmap_count_slow(const uint8_t *bm, size_t nbits);
+uint64_t p4_bitmap_count_calls(void);
 long   p4_bitmap_first_zero(const uint8_t *bm, size_t nbits);
 void   p4_bitmap_set(uint8_t *bm, size_t i);
 void   p4_bitmap_clear(uint8_t *bm, size_t i);

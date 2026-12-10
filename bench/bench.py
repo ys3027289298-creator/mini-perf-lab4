@@ -21,7 +21,10 @@ def main():
     print(f"  crc32       {timed(perf4.crc32, data)*1e3:8.2f} ms")
     print(f"  crc32_slow  {timed(perf4.crc32_slow, data)*1e3:8.2f} ms")
     print(f"  adler32     {timed(perf4.adler32, data)*1e3:8.2f} ms")
-    print(f"  bitmap_cnt  {timed(perf4.bitmap_count, data, len(data)*8)*1e3:8.2f} ms")
+    t_bm_fast = timed(perf4.bitmap_count, data, len(data) * 8)
+    t_bm_slow = timed(perf4.bitmap_count_slow, data, len(data) * 8)
+    print(f"  bitmap_cnt  {t_bm_fast*1e6:8.2f} us (slow {t_bm_slow*1e3:8.3f} ms, "
+          f"{t_bm_slow / max(t_bm_fast, 1e-12):6.1f}x)  # 各档闸门见 bench/bitmap_tiers.py")
     # 逐条调用：一万次单值操作
     t0 = time.perf_counter()
     for i in range(10000):

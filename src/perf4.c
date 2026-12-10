@@ -1,5 +1,8 @@
 #include "perf4.h"
 #include <string.h>
+#if defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
 
 unsigned p4_popcount(uint32_t x) {
     unsigned c = 0;
@@ -41,10 +44,146 @@ unsigned p4_next_pow2(unsigned x) {
 
 int p4_is_pow2(unsigned x) { return x && !(x & (x - 1)); }
 
-size_t p4_bitmap_count(const uint8_t *bm, size_t nbits) {
+/* =====================================================================
+ * 位图置位位数统计
+ *
+ * 位打包约定（与逐位基线一致）：第 i 位位于 bm[i / 8] 的 (1u << (i % 8))，
+ * 即 LSB-first；nbits 可以不是 8/64 的整数倍，最后一个字节/字里的填充位
+ * 必须掩码掉，不能计入。
+ *
+ * 慢基线 p4_bitmap_count_slow 逐位循环，O(nbits) 次迭代、零额外内存；
+ * 快速路径按 64 位字做 popcount，O(nbits / 64)，全程只读输入、不分配
+ * 任何内存（额外内存恒为 0），整块位图由 Python 侧一次 ctypes 调用、
+ * 按指针零拷贝传入。
+ * ===================================================================== */
+
+/* 原始逐位实现：保留为“逐字节/逐位”正确性基准与提速对照基线。 */
+size_t p4_bitmap_count_slow(const uint8_t *bm, size_t nbits) {
     size_t c = 0;
     for (size_t i = 0; i < nbits; i++) if (bm[i / 8] & (1u << (i % 8))) c++;
     return c;
+}
+
+/* 规范入口 p4_bitmap_count 的 FFI 进入次数，供封送/调用审计读取。 */
+static uint64_t g_p4_bitmap_count_calls = 0;
+uint64_t p4_bitmap_count_calls(void) { return g_p4_bitmap_count_calls; }
+
+/* 单个 64 位字的 SWAR 位并行 popcount（无 POPCNT 指令时的可移植兜底）。 */
+static inline unsigned p4_swar_popcount64(uint64_t x) {
+    x = x - ((x >> 1) & 0x5555555555555555ULL);
+    x = (x & 0x3333333333333333ULL) + ((x >> 2) & 0x3333333333333333ULL);
+    x = (x + (x >> 4)) & 0x0F0F0F0F0F0F0F0FULL;
+    return (unsigned)((x * 0x0101010101010101ULL) >> 56);
+}
+
+/* 通用路径：memcpy 取字，避免对齐/严格别名问题；nfull 个完整 64 位字
+ * 之后跟 rem 个有效尾位（rem == nbits % 64，范围 0..63）。 */
+static size_t p4_count_swar_words(const uint8_t *bm, size_t nfull, unsigned rem) {
+    size_t c = 0;
+    for (size_t i = 0; i < nfull; i++) {
+        uint64_t w;
+        memcpy(&w, bm + (i * 8), sizeof w);
+        c += p4_swar_popcount64(w);
+    }
+    if (rem != 0) {
+        uint64_t w = 0;
+        memcpy(&w, bm + (nfull * 8), (size_t)((rem + 7u) / 8u));
+        w &= (1ULL << rem) - 1ULL;
+        c += p4_swar_popcount64(w);
+    }
+    return c;
+}
+
+#if defined(__x86_64__) || defined(__i386__)
+/* 硬件 POPCNT 路径：4 个独立累加器打散 popcnt 延迟，顺序流式读。 */
+__attribute__((target("popcnt")))
+static size_t p4_count_popcnt_words(const uint8_t *bm, size_t nfull, unsigned rem) {
+    uint64_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+    size_t i = 0;
+    for (; i + 4 <= nfull; i += 4) {
+        uint64_t w;
+        memcpy(&w, bm + (i + 0) * 8, 8); a0 += (uint64_t)__builtin_popcountll(w);
+        memcpy(&w, bm + (i + 1) * 8, 8); a1 += (uint64_t)__builtin_popcountll(w);
+        memcpy(&w, bm + (i + 2) * 8, 8); a2 += (uint64_t)__builtin_popcountll(w);
+        memcpy(&w, bm + (i + 3) * 8, 8); a3 += (uint64_t)__builtin_popcountll(w);
+    }
+    size_t c = (size_t)(a0 + a1 + a2 + a3);
+    for (; i < nfull; i++) {
+        uint64_t w;
+        memcpy(&w, bm + i * 8, 8);
+        c += (size_t)__builtin_popcountll(w);
+    }
+    if (rem != 0) {
+        uint64_t w = 0;
+        memcpy(&w, bm + nfull * 8, (size_t)((rem + 7u) / 8u));
+        w &= (1ULL << rem) - 1ULL;
+        c += (size_t)__builtin_popcountll(w);
+    }
+    return c;
+}
+
+/* AVX-512 VPOPCNTDQ 路径：一个 512 位向量 = 8 个完整 64 位字 = 64 字节，
+ * 每次循环处理两个向量（128 字节），两条 64 位累加向量。 */
+__attribute__((target("avx512f,avx512vpopcntdq")))
+static size_t p4_count_avx512_blocks(const uint8_t *bm, size_t nvec) {
+    __m512i acc0 = _mm512_setzero_si512();
+    __m512i acc1 = _mm512_setzero_si512();
+    size_t i = 0;
+    for (; i + 2 <= nvec; i += 2) {
+        __m512i v0 = _mm512_loadu_si512((const void *)(bm + (i + 0) * 64));
+        __m512i v1 = _mm512_loadu_si512((const void *)(bm + (i + 1) * 64));
+        acc0 = _mm512_add_epi64(acc0, _mm512_popcnt_epi64(v0));
+        acc1 = _mm512_add_epi64(acc1, _mm512_popcnt_epi64(v1));
+    }
+    __m512i acc = _mm512_add_epi64(acc0, acc1);
+    for (; i < nvec; i++) {
+        __m512i v = _mm512_loadu_si512((const void *)(bm + i * 64));
+        acc = _mm512_add_epi64(acc, _mm512_popcnt_epi64(v));
+    }
+    /* 水平求和 8 条 64 位车道。车道数组显式 64 字节对齐：GCC 可能把
+     * storeu 降级为对齐向量存储 vmovdqa64；在 ASan 假栈等布局下普通
+     * 数组只保证 8 字节对齐，会因 #GP 触发 SIGSEGV。 */
+    _Alignas(64) uint64_t lanes[8];
+    _mm512_storeu_si512((void *)lanes, acc);
+    size_t c = 0;
+    for (int k = 0; k < 8; k++) c += (size_t)lanes[k];
+    return c;
+}
+#endif
+
+/* 快速统计入口：按 CPU 特性分派 AVX-512 -> POPCNT -> SWAR。
+ * 只读 bm、不分配内存；结果与 p4_bitmap_count_slow 逐位一致。 */
+size_t p4_bitmap_count_fast(const uint8_t *bm, size_t nbits) {
+    if (bm == NULL || nbits == 0) return 0;
+    const size_t nfull = nbits / 64;
+    const unsigned rem = (unsigned)(nbits % 64);
+#if defined(__x86_64__) || defined(__i386__)
+    static int s_inited = 0;
+    static int s_has_popcnt = 0;
+    static int s_has_avx512 = 0;
+    if (!s_inited) {
+        __builtin_cpu_init();
+        s_has_popcnt = __builtin_cpu_supports("popcnt") ? 1 : 0;
+        s_has_avx512 = (__builtin_cpu_supports("avx512f") &&
+                        __builtin_cpu_supports("avx512vpopcntdq")) ? 1 : 0;
+        s_inited = 1;
+    }
+    if (s_has_avx512 && nfull >= 8) {
+        const size_t nvec = nfull / 8;                 /* 完整 64 字节块数 */
+        size_t c = p4_count_avx512_blocks(bm, nvec);
+        /* 不足一个向量的完整字与尾位交给 POPCNT 路径，指针平移到剩余区 */
+        c += p4_count_popcnt_words(bm + nvec * 64, nfull - nvec * 8, rem);
+        return c;
+    }
+    if (s_has_popcnt) return p4_count_popcnt_words(bm, nfull, rem);
+#endif
+    return p4_count_swar_words(bm, nfull, rem);
+}
+
+/* 规范入口：Python 绑定与既有 bench/tests 调用的名字，直接走快速路径。 */
+size_t p4_bitmap_count(const uint8_t *bm, size_t nbits) {
+    g_p4_bitmap_count_calls++;
+    return p4_bitmap_count_fast(bm, nbits);
 }
 
 long p4_bitmap_first_zero(const uint8_t *bm, size_t nbits) {

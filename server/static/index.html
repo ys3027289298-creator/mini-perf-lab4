@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>位图位用量账目 · mini-perf-lab4</title>
+<style>
+  :root {
+    color-scheme: light;
+    --page: #f9f9f7;
+    --surface-1: #fcfcfb;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #898781;
+    --grid: #e1e0d9;
+    --baseline: #c3c2b7;
+    --border: rgba(11, 11, 11, 0.10);
+    --series-blue: #2a78d6;
+    --series-blue-hover: #1c5cab;
+    --blue-track: #e6eefb;
+    --good-text: #006300;
+    --good-bg: #e8f5e8;
+    --critical: #d03b3b;
+    --critical-bg: #fbeaea;
+    --shadow: 0 1px 2px rgba(11,11,11,.04), 0 4px 16px rgba(11,11,11,.05);
+  }
+  [data-theme="dark"] {
+    color-scheme: dark;
+    --page: #0d0d0d;
+    --surface-1: #1a1a19;
+    --text-primary: #f0efec;
+    --text-secondary: #c3c2b7;
+    --text-muted: #898781;
+    --grid: #2c2c2a;
+    --baseline: #383835;
+    --border: rgba(255,255,255,0.10);
+    --series-blue: #3987e5;
+    --series-blue-hover: #6da7ec;
+    --blue-track: #243044;
+    --good-text: #0ca30c;
+    --good-bg: #162616;
+    --critical: #e66767;
+    --critical-bg: #2e1a1a;
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.35);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --page: #0d0d0d; --surface-1: #1a1a19;
+      --text-primary: #f0efec; --text-secondary: #c3c2b7; --text-muted: #898781;
+      --grid: #2c2c2a; --baseline: #383835; --border: rgba(255,255,255,0.10);
+      --series-blue: #3987e5; --series-blue-hover: #6da7ec; --blue-track: #243044;
+      --good-text: #0ca30c; --good-bg: #162616;
+      --critical: #e66767; --critical-bg: #2e1a1a;
+      --shadow: 0 1px 2px rgba(0,0,0,.3), 0 4px 16px rgba(0,0,0,.35);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--page); color: var(--text-primary);
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC",
+                 "Microsoft YaHei", sans-serif;
+    font-size: 14px; line-height: 1.55;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 28px 24px 56px; }
+  header.top { display: flex; flex-wrap: wrap; align-items: flex-end;
+               justify-content: space-between; gap: 12px; margin-bottom: 20px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: .2px; }
+  .sub { color: var(--text-secondary); margin: 0; font-size: 13px; }
+  .badges { display: flex; gap: 8px; flex-wrap: wrap; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    border: 1px solid var(--border); background: var(--surface-1);
+    border-radius: 999px; padding: 4px 12px; font-size: 12px; color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good-text); }
+  .dot.off { background: var(--text-muted); }
+
+  .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 18px; }
+  .tile { background: var(--surface-1); border: 1px solid var(--border);
+          border-radius: 12px; padding: 16px 18px; box-shadow: var(--shadow); }
+  .tile .label { color: var(--text-secondary); font-size: 12.5px; margin-bottom: 6px; }
+  .tile .value { font-size: 26px; font-weight: 650; letter-spacing: -.3px;
+                 font-variant-numeric: tabular-nums; }
+  .tile .hint { color: var(--text-muted); font-size: 12px; margin-top: 2px; }
+
+  .card { background: var(--surface-1); border: 1px solid var(--border);
+          border-radius: 12px; box-shadow: var(--shadow); margin-bottom: 18px; overflow: hidden; }
+  .card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+               padding: 14px 18px; border-bottom: 1px solid var(--grid); }
+  .card-head h2 { font-size: 15px; margin: 0; font-weight: 650; }
+  .card-head .spacer { flex: 1; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, .btn {
+    font: inherit; color: var(--text-primary); background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 8px; padding: 7px 14px;
+    cursor: pointer; transition: background .15s, border-color .15s;
+  }
+  button:hover { border-color: var(--baseline); background: var(--page); }
+  button.primary { background: var(--series-blue); border-color: var(--series-blue); color: #fff; }
+  button.primary:hover { background: var(--series-blue-hover); border-color: var(--series-blue-hover); }
+  button[aria-pressed="true"] { border-color: var(--series-blue); color: var(--series-blue); }
+  input[type=text], input[type=file] {
+    font: inherit; color: var(--text-primary); background: var(--surface-1);
+    border: 1px solid var(--border); border-radius: 8px; padding: 7px 10px;
+  }
+  input[type=text] { width: 180px; }
+  input[type=file] { max-width: 220px; font-size: 12.5px; padding: 5px 8px; }
+  .status { font-size: 12.5px; color: var(--text-secondary); min-height: 20px;
+            padding: 0 18px 10px; }
+  .status.err { color: var(--critical); }
+  .status.ok { color: var(--good-text); }
+
+  .table-scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; min-width: 860px; }
+  th, td { padding: 10px 14px; text-align: right; white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-size: 12px; font-weight: 600; color: var(--text-muted);
+       border-bottom: 1px solid var(--baseline); background: var(--surface-1);
+       position: sticky; top: 0; }
+  tbody tr { border-bottom: 1px solid var(--grid); }
+  tbody tr:last-child { border-bottom: none; }
+  tbody tr:hover { background: color-mix(in srgb, var(--series-blue) 5%, transparent); }
+  td.num { font-variant-numeric: tabular-nums; }
+  td .bits { font-weight: 650; }
+  .img-id { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 12.5px; }
+  .src-tag { display: inline-block; margin-left: 8px; font-size: 11px; color: var(--text-muted);
+             border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px;
+             vertical-align: 1px; }
+  .density { font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+  .density.zero { color: var(--critical); font-weight: 600; }
+  .bar-cell { min-width: 170px; }
+  .bar-track { position: relative; height: 10px; border-radius: 5px;
+               background: var(--blue-track); overflow: visible; }
+  .bar-fill { position: absolute; left: 0; top: 0; bottom: 0; min-width: 2px;
+               background: var(--series-blue); border-radius: 0 4px 4px 0;
+               transition: width .35s ease; cursor: crosshair; }
+  .bar-fill.zero { background: var(--baseline); border-radius: 4px; min-width: 0; width: 3px !important; }
+  .empty { text-align: center; color: var(--text-muted); padding: 40px 0 !important; }
+
+  .gate-body { padding: 14px 18px 18px; }
+  .gate-verdict { display: inline-flex; align-items: center; gap: 8px;
+                  font-weight: 650; border-radius: 999px; padding: 5px 14px; font-size: 13px; }
+  .gate-verdict.pass { color: var(--good-text); background: var(--good-bg); }
+  .gate-verdict.fail { color: var(--critical); background: var(--critical-bg); }
+  .gate-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+                  gap: 10px; margin-top: 14px; }
+  .gm { border: 1px solid var(--grid); border-radius: 10px; padding: 10px 14px; }
+  .gm .k { font-size: 12px; color: var(--text-muted); }
+  .gm .v { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums;
+           margin-top: 2px; line-height: 1.4; }
+  .gate-hint { color: var(--text-secondary); font-size: 13px; margin: 12px 0 0; }
+  code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+         background: var(--grid); border-radius: 4px; padding: 1px 6px; font-size: 12.5px; }
+  footer { color: var(--text-muted); font-size: 12.5px; margin-top: 8px; line-height: 1.8; }
+  #tooltip { position: fixed; z-index: 30; pointer-events: none; display: none;
+             background: var(--text-primary); color: var(--surface-1);
+             border-radius: 8px; padding: 8px 11px; font-size: 12px; line-height: 1.5;
+             box-shadow: var(--shadow); max-width: 260px; white-space: pre-line; }
+  @media (max-width: 900px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>位图位用量账目</h1>
+      <p class="sub">位统计跑在服务端内存账目路径上 · C/ctypes 快速路径（POPCNT / AVX-512 运行时分派）·
+        用量写入 SQLite 账目表，接口实时查询每张图用了多少位</p>
+    </div>
+    <div class="badges">
+      <span class="badge"><span class="dot" id="healthDot"></span><span id="healthText">连接中…</span></span>
+      <span class="badge" id="themeBadge">主题</span>
+    </div>
+  </header>
+
+  <section class="tiles" aria-label="账目汇总">
+    <div class="tile"><div class="label">图像数量</div><div class="value" id="tileCount">–</div>
+      <div class="hint">账目表 bitmap_account 行数</div></div>
+    <div class="tile"><div class="label">置位位数合计（用量）</div><div class="value" id="tileBits">–</div>
+      <div class="hint">所有图像 bit_count 之和</div></div>
+    <div class="tile"><div class="label">位图字节合计</div><div class="value" id="tileBytes">–</div>
+      <div class="hint" id="tileBytesHint">–</div></div>
+    <div class="tile"><div class="label">平均位密度</div><div class="value" id="tileDensity">–</div>
+      <div class="hint">置位位数 / 逻辑位数</div></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>每张图的位用量</h2>
+      <span class="spacer"></span>
+      <div class="toolbar">
+        <label style="font-size:12.5px;color:var(--text-secondary)">图像 ID
+          <input type="text" id="imageId" placeholder="例如 img-001" autocomplete="off">
+        </label>
+        <input type="file" id="bitmapFile" aria-label="选择位图原始字节文件">
+        <button class="primary" id="uploadBtn">记账</button>
+        <button id="seedBtn" title="写入确定性演示账目（含 1MiB/10MiB 各模式）">载入演示数据</button>
+        <button id="refreshBtn">刷新</button>
+        <button id="autoBtn" aria-pressed="false">自动刷新 5s</button>
+        <button id="themeBtn" title="切换明暗主题">🌓</button>
+      </div>
+    </div>
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+    <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">图像 ID</th>
+            <th scope="col">字节数</th>
+            <th scope="col">逻辑位数</th>
+            <th scope="col">置位位数（用量）</th>
+            <th scope="col">位密度</th>
+            <th scope="col" style="text-align:left">用量相对比例</th>
+          </tr>
+        </thead>
+        <tbody id="rows">
+          <tr><td class="empty" colspan="6">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>性能验收闸门（<code>make verify</code> 报告）</h2></div>
+    <div class="gate-body" id="gateBody">
+      <p class="gate-hint">正在读取 artifacts/bitmap_gate_report.json …</p>
+    </div>
+  </section>
+
+  <footer>
+    门槛：整张位图每次计数一次 FFI 零拷贝封送（封送预算 ≤ 2）· 1 MiB ≤ 200 µs · 100 MiB ≤ 20 ms ·
+    较原逐位实现 ≥ 20× · 与逐字节计数一致 · 全零返回 0 · 1–100 MiB 各档合格 · 计数路径额外内存为 0。<br>
+    运行：<code>make test</code>（C 一致性扫描）· <code>make verify</code>（闸门并生成 JSON 报告）·
+    <code>make test-py</code>（账目服务单测）· <code>make serve</code>（本页面 + API，默认 127.0.0.1:8099）。
+  </footer>
+</div>
+<div id="tooltip" role="tooltip"></div>
+
+<script>
+(function () {
+  "use strict";
+  var $ = function (s) { return document.querySelector(s); };
+  var rowsEl = $("#rows"), statusEl = $("#status"), tip = $("#tooltip");
+  var autoTimer = null;
+
+  function fmtInt(n) { return Number(n).toLocaleString("zh-CN"); }
+  function fmtBytes(n) {
+    if (n >= 1048576) return (n / 1048576).toFixed(n >= 10485760 ? 0 : 2) + " MiB";
+    if (n >= 1024) return (n / 1024).toFixed(1) + " KiB";
+    return n + " B";
+  }
+  function fmtUs(us) {
+    if (us >= 1000) return (us / 1000).toFixed(2) + " ms";
+    return us.toFixed(1) + " µs";
+  }
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function setStatus(msg, kind) {
+    statusEl.textContent = msg || "";
+    statusEl.className = "status" + (kind ? " " + kind : "");
+  }
+
+  function render(data) {
+    var imgs = data.images || [];
+    var sum = data.summary || {};
+    $("#tileCount").textContent = fmtInt(sum.image_count || imgs.length);
+    $("#tileBits").textContent = fmtInt(sum.total_bit_count || 0);
+    $("#tileBytes").textContent = fmtBytes(sum.total_bytes || 0);
+    $("#tileBytesHint").textContent = fmtInt(sum.total_bytes || 0) + " 字节";
+    $("#tileDensity").textContent = ((sum.mean_density || 0) * 100).toFixed(2) + "%";
+
+    if (!imgs.length) {
+      rowsEl.innerHTML = '<tr><td class="empty" colspan="6">账目表为空 —— 选择位图文件记账，或点击「载入演示数据」</td></tr>';
+      return;
+    }
+    var maxBits = 1;
+    imgs.forEach(function (im) { if (im.bit_count > maxBits) maxBits = im.bit_count; });
+    var html = imgs.map(function (im) {
+      var w = Math.max(0, im.bit_count / maxBits * 100);
+      var zero = im.bit_count === 0;
+      var densityPct = (im.density * 100).toFixed(2);
+      var barCls = "bar-fill" + (zero ? " zero" : "");
+      var tipData = "图像：" + im.image_id + "\\n置位位数：" + fmtInt(im.bit_count) +
+        " / " + fmtInt(im.nbits) + "\\n位密度：" + densityPct + "%\\n大小：" + fmtBytes(im.nbytes);
+      return '<tr>' +
+        '<td><span class="img-id">' + esc(im.image_id) + '</span>' +
+          '<span class="src-tag">' + esc(im.source || "api") + '</span></td>' +
+        '<td class="num">' + fmtInt(im.nbytes) + ' <span style="color:var(--text-muted)">(' + fmtBytes(im.nbytes) + ')</span></td>' +
+        '<td class="num">' + fmtInt(im.nbits) + '</td>' +
+        '<td class="num bits">' + fmtInt(im.bit_count) + '</td>' +
+        '<td class="num density' + (zero ? " zero" : "") + '">' + densityPct + '%</td>' +
+        '<td class="bar-cell"><div class="bar-track">' +
+          '<div class="' + barCls + '" style="width:' + w.toFixed(2) + '%" data-tip="' +
+            esc(tipData).replace(/\\n/g, "&#10;") + '"></div>' +
+        '</div></td>' +
+      '</tr>';
+    }).join("");
+    rowsEl.innerHTML = html;
+  }
+
+  async function load() {
+    try {
+      var data = await (await fetch("/api/images", { cache: "no-store" })).json();
+      render(data);
+      setStatus("已刷新 " + new Date().toLocaleTimeString("zh-CN"));
+    } catch (e) {
+      setStatus("读取账目失败：" + e, "err");
+      $("#healthDot").classList.add("off");
+      $("#healthText").textContent = "服务不可达";
+    }
+  }
+
+  async function loadHealth() {
+    try {
+      var h = await (await fetch("/api/health", { cache: "no-store" })).json();
+      $("#healthDot").classList.remove("off");
+      var lib = (h.lib || "").split("/").pop();
+      $("#healthText").textContent = "原生库 " + lib + " · FFI 入口 " + fmtInt(h.ffi_call_count || 0) + " 次";
+    } catch (e) { /* 看板数据加载会报错 */ }
+  }
+
+  async function loadGate() {
+    var box = $("#gateBody");
+    try {
+      var r = await fetch("/api/gate-report", { cache: "no-store" });
+      if (r.status === 404) {
+        box.innerHTML = '<p class="gate-hint">尚未生成闸门报告。在仓库根目录运行 <code>make verify</code>，' +
+          '会逐档校验 1–100 MiB 并写出 artifacts/bitmap_gate_report.json。</p>';
+        return;
+      }
+      var rep = await r.json();
+      var g1 = (rep.tiers || []).find(function (t) { return t.mib === 1; });
+      var g100 = (rep.tiers || []).find(function (t) { return t.mib === 100; });
+      var verdict = rep.all_pass
+        ? '<span class="gate-verdict pass">● ALL GATES PASS</span>'
+        : '<span class="gate-verdict fail">● GATE FAILED</span>';
+      function gm(k, v) { return '<div class="gm"><div class="k">' + k + '</div><div class="v">' + v + '</div></div>'; }
+      var metrics = "";
+      if (g1) metrics += gm("1 MiB 中位 / 门槛 200 µs",
+        fmtUs(g1.fast.median_us) + ' <span style="font-size:12px;color:var(--text-muted);font-weight:500">最佳 ' + fmtUs(g1.fast.min_us) + "</span>");
+      if (g100) metrics += gm("100 MiB 中位 / 门槛 20 ms",
+        fmtUs(g100.fast.median_us) + ' <span style="font-size:12px;color:var(--text-muted);font-weight:500">最佳 ' + fmtUs(g100.fast.min_us) + "</span>");
+      if (g1) metrics += gm("1 MiB 对原逐位实现加速", g1.speedup_median_x + "×");
+      if (g100) metrics += gm("100 MiB 对原逐位实现加速", g100.speedup_median_x + "×");
+      if (rep.memory_audit) metrics += gm("100 MiB 计数 RSS 额外增量", rep.memory_audit.rss_extra_delta_mib + " MiB");
+      if (rep.marshal_audit) metrics += gm("封送审计", rep.marshal_audit.pass ? "每计数 1 次 FFI · 预算 ≤2" : "未通过");
+      box.innerHTML = verdict + '<div class="gate-metrics">' + metrics + "</div>" +
+        '<p class="gate-hint">报告时间 ' + esc(rep.generated_at || "?") + " · 机器 " + esc((rep.machine && rep.machine.cpu) || "?") + "</p>";
+    } catch (e) {
+      box.innerHTML = '<p class="gate-hint">闸门报告读取失败：' + esc(String(e)) + "</p>";
+    }
+  }
+
+  // 悬浮提示（比例条）
+  document.addEventListener("mousemove", function (e) {
+    var bar = e.target.closest ? e.target.closest(".bar-fill") : null;
+    if (!bar) { tip.style.display = "none"; return; }
+    // data-tip 经 HTML 解析后换行已是真实 \n；textContent + white-space:pre-line
+    // 既保证多行展示，也避免图像 ID 等用户内容进入 innerHTML。
+    tip.textContent = bar.getAttribute("data-tip") || "";
+    tip.style.display = "block";
+    var x = Math.min(e.clientX + 14, window.innerWidth - 280);
+    var y = e.clientY + 14;
+    if (y + tip.offsetHeight > window.innerHeight) y = e.clientY - tip.offsetHeight - 10;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  });
+  document.addEventListener("mouseout", function (e) {
+    if (e.target.closest && e.target.closest(".bar-fill")) tip.style.display = "none";
+  });
+
+  // 记账上传
+  $("#uploadBtn").addEventListener("click", async function () {
+    var file = $("#bitmapFile").files[0];
+    var id = $("#imageId").value.trim() || (file ? file.name : "");
+    if (!file) { setStatus("请先选择要记账的位图原始字节文件", "err"); return; }
+    if (!id) { setStatus("请填写图像 ID", "err"); return; }
+    var btn = $("#uploadBtn"); btn.disabled = true;
+    try {
+      var buf = await file.arrayBuffer();
+      var res = await fetch("/api/images?image_id=" + encodeURIComponent(id), {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream",
+                   "X-Image-Id": id,
+                   "X-Nbits": String(buf.byteLength * 8) },
+        body: buf
+      });
+      var j = await res.json();
+      if (!res.ok) throw new Error(j.detail || j.error || ("HTTP " + res.status));
+      setStatus("已记账 " + id + "：置位 " + fmtInt(j.image.bit_count) +
+                " / " + fmtInt(j.image.nbits) + " 位（" + fmtBytes(j.image.nbytes) + "）", "ok");
+      $("#imageId").value = ""; $("#bitmapFile").value = "";
+      await load(); await loadHealth();
+    } catch (e) {
+      setStatus("记账失败：" + e.message, "err");
+    } finally { btn.disabled = false; }
+  });
+
+  $("#seedBtn").addEventListener("click", async function () {
+    var btn = this; btn.disabled = true;
+    setStatus("正在生成并统计演示位图（含 10 MiB 随机图）…");
+    try {
+      var j = await (await fetch("/api/demo/seed", { method: "POST" })).json();
+      setStatus("已载入 " + (j.seeded || 0) + " 张演示账目", "ok");
+      await load(); await loadHealth();
+    } catch (e) {
+      setStatus("播种失败：" + e.message, "err");
+    } finally { btn.disabled = false; }
+  });
+
+  $("#refreshBtn").addEventListener("click", function () { load(); loadHealth(); loadGate(); });
+  $("#autoBtn").addEventListener("click", function () {
+    var on = this.getAttribute("aria-pressed") === "true";
+    if (on) {
+      this.setAttribute("aria-pressed", "false"); this.textContent = "自动刷新 5s";
+      clearInterval(autoTimer); autoTimer = null;
+    } else {
+      this.setAttribute("aria-pressed", "true"); this.textContent = "停止自动刷新";
+      autoTimer = setInterval(function () { load(); loadHealth(); }, 5000);
+    }
+  });
+
+  // 主题：URL ?theme=dark|light 优先，其次 localStorage，最后跟随系统
+  var root = document.documentElement;
+  var savedTheme = null;
+  try { savedTheme = localStorage.getItem("bitmap-theme"); } catch (e) {}
+  var urlTheme = new URLSearchParams(location.search).get("theme");
+  if (urlTheme === "dark" || urlTheme === "light") savedTheme = urlTheme;
+  if (savedTheme) root.setAttribute("data-theme", savedTheme);
+  $("#themeBtn").addEventListener("click", function () {
+    var cur = root.getAttribute("data-theme");
+    var next;
+    if (cur === "dark") next = "light";
+    else if (cur === "light") next = "dark";
+    else next = window.matchMedia("(prefers-color-scheme: dark)").matches ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("bitmap-theme", next); } catch (e) {}
+  });
+
+  load(); loadHealth(); loadGate();
+  setInterval(loadHealth, 5000);
+})();
+</script>
+</body>
+</html>
