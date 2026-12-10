@@ -161,3 +161,264 @@ unsigned p4_gray_decode(unsigned x) {
     while (x) { r ^= x; x >>= 1; }
     return r;
 }
+
+
+/* ================= 第二批 37 个 ================= */
+
+uint32_t p4_rotl(uint32_t x, unsigned k) {
+    k &= 31u;
+    if (!k) return x;
+    return (x << k) | (x >> (32 - k));
+}
+
+uint32_t p4_rotr(uint32_t x, unsigned k) {
+    k &= 31u;
+    if (!k) return x;
+    return (x >> k) | (x << (32 - k));
+}
+
+uint32_t p4_set_range(uint32_t x, unsigned lo, unsigned hi) {
+    for (unsigned i = lo; i <= hi && i < 32; i++) x |= 1u << i;
+    return x;
+}
+
+uint32_t p4_clear_range(uint32_t x, unsigned lo, unsigned hi) {
+    for (unsigned i = lo; i <= hi && i < 32; i++) x &= ~(1u << i);
+    return x;
+}
+
+uint32_t p4_toggle_range(uint32_t x, unsigned lo, unsigned hi) {
+    for (unsigned i = lo; i <= hi && i < 32; i++) x ^= 1u << i;
+    return x;
+}
+
+unsigned p4_count_range(uint32_t x, unsigned lo, unsigned hi) {
+    unsigned c = 0;
+    for (unsigned i = lo; i <= hi && i < 32; i++) if (x & (1u << i)) c++;
+    return c;
+}
+
+unsigned p4_hamming(uint32_t a, uint32_t b) { return p4_popcount(a ^ b); }
+
+unsigned p4_next_set(uint32_t x, unsigned from) {
+    for (unsigned i = from; i < 32; i++) if (x & (1u << i)) return i;
+    return 32;
+}
+
+unsigned p4_prev_set(uint32_t x, unsigned from) {
+    if (from >= 32) from = 31;
+    for (int i = (int)from; i >= 0; i--) if (x & (1u << i)) return (unsigned)i;
+    return 32;
+}
+
+uint32_t p4_bit_floor(uint32_t x) {
+    if (!x) return 0;
+    uint32_t p = 1;
+    while ((p << 1) <= x && p < 0x80000000u) p <<= 1;
+    return p;
+}
+
+uint32_t p4_bit_ceil(uint32_t x) { return x ? p4_next_pow2(x) : 1u; }
+
+uint32_t p4_spread_bits(uint32_t x) {
+    uint32_t r = 0;
+    for (unsigned i = 0; i < 16; i++) if (x & (1u << i)) r |= 1u << (2 * i);
+    return r;
+}
+
+uint32_t p4_compress_bits(uint32_t x) {
+    uint32_t r = 0;
+    unsigned k = 0;
+    for (unsigned i = 0; i < 32; i++) if (x & (1u << i)) r |= 1u << (k++);
+    return r;
+}
+
+uint32_t p4_to_le32(uint32_t x) {
+    return ((x & 0x000000FFu) << 24) | ((x & 0x0000FF00u) << 8)
+         | ((x & 0x00FF0000u) >> 8) | ((x & 0xFF000000u) >> 24);
+}
+uint32_t p4_to_be32(uint32_t x) { return p4_to_le32(x); }
+uint32_t p4_from_le32(uint32_t x) { return p4_to_le32(x); }
+uint32_t p4_from_be32(uint32_t x) { return p4_to_le32(x); }
+
+size_t p4_varint_encode(uint64_t v, uint8_t *out, size_t cap) {
+    size_t k = 0;
+    do {
+        if (k >= cap) return 0;
+        uint8_t b = (uint8_t)(v & 0x7Fu);
+        v >>= 7;
+        if (v) b |= 0x80u;
+        out[k++] = b;
+    } while (v);
+    return k;
+}
+
+size_t p4_varint_decode(const uint8_t *in, size_t n, uint64_t *out) {
+    uint64_t v = 0;
+    unsigned shift = 0;
+    for (size_t i = 0; i < n && i < 10; i++) {
+        v |= (uint64_t)(in[i] & 0x7Fu) << shift;
+        shift += 7;
+        if (!(in[i] & 0x80u)) { *out = v; return i + 1; }
+    }
+    return 0;
+}
+
+uint64_t p4_zigzag_encode(int64_t v) { return ((uint64_t)v << 1) ^ (uint64_t)(v >> 63); }
+int64_t p4_zigzag_decode(uint64_t v) { return (int64_t)((v >> 1) ^ (~(v & 1) + 1)); }
+
+size_t p4_rle_bytes(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
+    size_t k = 0;
+    for (size_t i = 0; i < n; ) {
+        uint8_t c = in[i];
+        size_t j = i;
+        while (j < n && in[j] == c && j - i < 255) j++;
+        if (k + 2 > cap) break;
+        out[k++] = (uint8_t)(j - i);
+        out[k++] = c;
+        i = j;
+    }
+    return k;
+}
+
+size_t p4_rle_unbytes(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
+    size_t k = 0;
+    for (size_t i = 0; i + 1 < n; i += 2) {
+        uint8_t cnt = in[i], c = in[i + 1];
+        for (uint8_t r = 0; r < cnt && k < cap; r++) out[k++] = c;
+    }
+    return k;
+}
+
+size_t p4_pack_bits(const uint8_t *in, size_t nbits, uint8_t *out, size_t cap) {
+    size_t bytes = (nbits + 7) / 8;
+    if (bytes > cap) return 0;
+    for (size_t i = 0; i < bytes; i++) out[i] = 0;
+    for (size_t i = 0; i < nbits; i++) if (in[i]) out[i / 8] |= (uint8_t)(1u << (i % 8));
+    return bytes;
+}
+
+size_t p4_unpack_bits(const uint8_t *in, size_t nbits, uint8_t *out, size_t cap) {
+    if (nbits > cap) return 0;
+    for (size_t i = 0; i < nbits; i++) out[i] = (uint8_t)((in[i / 8] >> (i % 8)) & 1u);
+    return nbits;
+}
+
+uint32_t p4_fnv1a(const uint8_t *p, size_t n) {
+    uint32_t h = 2166136261u;
+    for (size_t i = 0; i < n; i++) { h ^= p[i]; h *= 16777619u; }
+    return h;
+}
+
+uint32_t p4_murmur3_32(const uint8_t *p, size_t n, uint32_t seed) {
+    uint32_t h = seed;
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        uint32_t k = (uint32_t)p[i] | ((uint32_t)p[i+1] << 8)
+                   | ((uint32_t)p[i+2] << 16) | ((uint32_t)p[i+3] << 24);
+        k *= 0xCC9E2D51u; k = p4_rotl(k, 15); k *= 0x1B873593u;
+        h ^= k; h = p4_rotl(h, 13); h = h * 5u + 0xE6546B64u;
+    }
+    uint32_t k = 0;
+    switch (n - i) {
+    case 3: k ^= (uint32_t)p[i+2] << 16; /* fallthrough */
+    case 2: k ^= (uint32_t)p[i+1] << 8;  /* fallthrough */
+    case 1: k ^= (uint32_t)p[i];
+            k *= 0xCC9E2D51u; k = p4_rotl(k, 15); k *= 0x1B873593u; h ^= k;
+    }
+    h ^= (uint32_t)n;
+    h ^= h >> 16; h *= 0x85EBCA6Bu;
+    h ^= h >> 13; h *= 0xC2B2AE35u;
+    h ^= h >> 16;
+    return h;
+}
+
+uint32_t p4_djb2_bytes(const uint8_t *p, size_t n) {
+    uint32_t h = 5381u;
+    for (size_t i = 0; i < n; i++) h = ((h << 5) + h) + p[i];
+    return h;
+}
+
+uint16_t p4_crc16(const uint8_t *p, size_t n) {
+    uint16_t c = 0xFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        c ^= (uint16_t)p[i] << 8;
+        for (int b = 0; b < 8; b++) c = (c & 0x8000u) ? (uint16_t)((c << 1) ^ 0x1021u) : (uint16_t)(c << 1);
+    }
+    return c;
+}
+
+size_t p4_base32_encode(const uint8_t *in, size_t n, char *out, size_t cap) {
+    static const char B32[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    size_t k = 0;
+    uint32_t buf = 0;
+    unsigned bits = 0;
+    for (size_t i = 0; i < n; i++) {
+        buf = (buf << 8) | in[i];
+        bits += 8;
+        while (bits >= 5) {
+            if (k + 1 >= cap) { if (cap) out[k] = 0; return k; }
+            out[k++] = B32[(buf >> (bits - 5)) & 31u];
+            bits -= 5;
+        }
+    }
+    if (bits) {
+        if (k + 1 >= cap) { if (cap) out[k] = 0; return k; }
+        out[k++] = B32[(buf << (5 - bits)) & 31u];
+    }
+    if (cap) out[k < cap ? k : cap - 1] = 0;
+    return k;
+}
+
+size_t p4_hex_upper(const uint8_t *in, size_t n, char *out, size_t cap) {
+    static const char HX[] = "0123456789ABCDEF";
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (k + 2 >= cap) break;
+        out[k++] = HX[in[i] >> 4];
+        out[k++] = HX[in[i] & 15];
+    }
+    if (cap) out[k < cap ? k : cap - 1] = 0;
+    return k;
+}
+
+size_t p4_bin_str(uint32_t x, char *out, size_t cap) {
+    size_t k = 0;
+    for (int i = 31; i >= 0; i--) {
+        if (k + 1 >= cap) break;
+        out[k++] = (x & (1u << i)) ? '1' : '0';
+    }
+    if (cap) out[k < cap ? k : cap - 1] = 0;
+    return k;
+}
+
+void p4_bit_transpose32(uint32_t *rows) {
+    for (int i = 0; i < 32; i++) {
+        for (int j = i + 1; j < 32; j++) {
+            uint32_t a = (rows[i] >> j) & 1u;
+            uint32_t b = (rows[j] >> i) & 1u;
+            if (a != b) {
+                rows[i] ^= 1u << j;
+                rows[j] ^= 1u << i;
+            }
+        }
+    }
+}
+
+uint32_t p4_gray_to_bin(uint32_t g) {
+    uint32_t r = 0;
+    while (g) { r ^= g; g >>= 1; }
+    return r;
+}
+
+unsigned p4_bit_width(uint32_t x) {
+    unsigned w = 0;
+    while (x) { w++; x >>= 1; }
+    return w;
+}
+
+unsigned p4_popcount64(uint64_t x) {
+    unsigned c = 0;
+    for (int i = 0; i < 64; i++) if (x & (1ull << i)) c++;
+    return c;
+}
