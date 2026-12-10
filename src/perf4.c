@@ -267,6 +267,189 @@ size_t p4_varint_decode(const uint8_t *in, size_t n, uint64_t *out) {
 uint64_t p4_zigzag_encode(int64_t v) { return ((uint64_t)v << 1) ^ (uint64_t)(v >> 63); }
 int64_t p4_zigzag_decode(uint64_t v) { return (int64_t)((v >> 1) ^ (~(v & 1) + 1)); }
 
+/* ---- 批量 zigzag：整批连续缓冲一次进出，热循环按 CPU 能力分派 ---- */
+
+/* 标量内核：编码 = (v << 1) ^ (v >> 63)；解码 = 算术右移 1 位再减最低位，
+ * 两者都是移位/异或/减，无分支、无数据依赖的分派。按 8 路展开，
+ * 让编译器把 8 个独立的移位-异或链排进流水线。 */
+static void zz_encode_scalar(const int64_t *in, size_t n, int64_t *out) {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        int64_t v0 = in[i + 0], v1 = in[i + 1], v2 = in[i + 2], v3 = in[i + 3];
+        int64_t v4 = in[i + 4], v5 = in[i + 5], v6 = in[i + 6], v7 = in[i + 7];
+        out[i + 0] = (int64_t)(((uint64_t)v0 << 1) ^ (uint64_t)(v0 >> 63));
+        out[i + 1] = (int64_t)(((uint64_t)v1 << 1) ^ (uint64_t)(v1 >> 63));
+        out[i + 2] = (int64_t)(((uint64_t)v2 << 1) ^ (uint64_t)(v2 >> 63));
+        out[i + 3] = (int64_t)(((uint64_t)v3 << 1) ^ (uint64_t)(v3 >> 63));
+        out[i + 4] = (int64_t)(((uint64_t)v4 << 1) ^ (uint64_t)(v4 >> 63));
+        out[i + 5] = (int64_t)(((uint64_t)v5 << 1) ^ (uint64_t)(v5 >> 63));
+        out[i + 6] = (int64_t)(((uint64_t)v6 << 1) ^ (uint64_t)(v6 >> 63));
+        out[i + 7] = (int64_t)(((uint64_t)v7 << 1) ^ (uint64_t)(v7 >> 63));
+    }
+    for (; i < n; i++) {
+        int64_t v = in[i];
+        out[i] = (int64_t)(((uint64_t)v << 1) ^ (uint64_t)(v >> 63));
+    }
+}
+
+static void zz_decode_scalar(const int64_t *in, size_t n, int64_t *out) {
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        for (int k = 0; k < 8; k++) {
+            uint64_t u = (uint64_t)in[i + (size_t)k];
+            out[i + (size_t)k] = (int64_t)((u >> 1) ^ (~(u & 1u) + 1u));
+        }
+    }
+    for (; i < n; i++) {
+        uint64_t u = (uint64_t)in[i];
+        out[i] = (int64_t)((u >> 1) ^ (~(u & 1u) + 1u));
+    }
+}
+
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+/* AVX2 内核：一条 vpsllq/vpsraq 处理 4 个 64 位整数，两路展开凑 8 个。
+ * 用内联汇编而非 intrinsics，generic -O2 也能编出真正的 ymm 指令；
+ * 每个循环块自带 vpcmpeqd 生成全 1 掩码，不跨 asm 块依赖寄存器内容。 */
+
+static void zz_encode_avx2(const int64_t *in, size_t n, int64_t *out) {
+    size_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        __asm__ volatile(
+            "vmovdqu (%[s]), %%ymm0\n\t"
+            "vmovdqu 32(%[s]), %%ymm3\n\t"
+            "vpsllq $1, %%ymm0, %%ymm1\n\t"
+            "vpsllq $1, %%ymm3, %%ymm4\n\t"
+            "vpsraq $63, %%ymm0, %%ymm2\n\t"
+            "vpsraq $63, %%ymm3, %%ymm5\n\t"
+            "vpxor %%ymm2, %%ymm1, %%ymm1\n\t"
+            "vpxor %%ymm5, %%ymm4, %%ymm4\n\t"
+            "vmovdqu %%ymm1, (%[d])\n\t"
+            "vmovdqu %%ymm4, 32(%[d])\n\t"
+            :
+            : [s] "r" (in + i), [d] "r" (out + i)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "memory");
+    }
+    for (; i + 8 <= n; i += 8) {
+        __asm__ volatile(
+            "vmovdqu (%[s]), %%ymm0\n\t"
+            "vpsllq $1, %%ymm0, %%ymm1\n\t"
+            "vpsraq $63, %%ymm0, %%ymm2\n\t"
+            "vpxor %%ymm2, %%ymm1, %%ymm1\n\t"
+            "vmovdqu %%ymm1, (%[d])\n\t"
+            :
+            : [s] "r" (in + i), [d] "r" (out + i)
+            : "ymm0", "ymm1", "ymm2", "memory");
+    }
+    __asm__ volatile("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3",
+                                     "ymm4", "ymm5");
+    for (; i < n; i++)
+        out[i] = (int64_t)(((uint64_t)in[i] << 1) ^ (uint64_t)(in[i] >> 63));
+}
+
+static void zz_decode_avx2(const int64_t *in, size_t n, int64_t *out) {
+    size_t i = 0;
+    for (; i + 16 <= n; i += 16) {
+        __asm__ volatile(
+            "vmovdqu (%[s]), %%ymm0\n\t"
+            "vmovdqu 32(%[s]), %%ymm3\n\t"
+            "vpsrlq $1, %%ymm0, %%ymm1\n\t"
+            "vpsrlq $1, %%ymm3, %%ymm4\n\t"
+            "vpcmpeqd %%ymm6, %%ymm6, %%ymm6\n\t"
+            "vpand %%ymm6, %%ymm0, %%ymm2\n\t"
+            "vpand %%ymm6, %%ymm3, %%ymm5\n\t"
+            "vpsubq %%ymm2, %%ymm1, %%ymm1\n\t"
+            "vpsubq %%ymm5, %%ymm4, %%ymm4\n\t"
+            "vmovdqu %%ymm1, (%[d])\n\t"
+            "vmovdqu %%ymm4, 32(%[d])\n\t"
+            :
+            : [s] "r" (in + i), [d] "r" (out + i)
+            : "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "memory");
+    }
+    for (; i + 8 <= n; i += 8) {
+        __asm__ volatile(
+            "vmovdqu (%[s]), %%ymm0\n\t"
+            "vpsrlq $1, %%ymm0, %%ymm1\n\t"
+            "vpcmpeqd %%ymm6, %%ymm6, %%ymm6\n\t"
+            "vpand %%ymm6, %%ymm0, %%ymm2\n\t"
+            "vpsubq %%ymm2, %%ymm1, %%ymm1\n\t"
+            "vmovdqu %%ymm1, (%[d])\n\t"
+            :
+            : [s] "r" (in + i), [d] "r" (out + i)
+            : "ymm0", "ymm1", "ymm2", "ymm6", "memory");
+    }
+    __asm__ volatile("vzeroupper" ::: "ymm0", "ymm1", "ymm2", "ymm3",
+                                     "ymm4", "ymm5", "ymm6");
+    for (; i < n; i++) {
+        uint64_t u = (uint64_t)in[i];
+        out[i] = (int64_t)((u >> 1) ^ (~(u & 1u) + 1u));
+    }
+}
+
+#define P4_HAVE_AVX2 1
+#endif
+
+static void (*zz_encode_fn)(const int64_t *, size_t, int64_t *) = zz_encode_scalar;
+static void (*zz_decode_fn)(const int64_t *, size_t, int64_t *) = zz_decode_scalar;
+static int zz_kernel_ready = 0;
+static const char *zz_kernel_name = "scalar";
+
+/* 只探测一次：CPU 有 AVX2 且操作系统已开 YMM 状态才用向量内核。
+ * 直接读 CPUID：leaf 1 的 AVX(28)/OSXSAVE(27)，leaf 7.0 EBX 的 AVX2(5)，
+ * 再用 XGETBV 确认 XCR0 的 XMM(1)/YMM(2) 两位。任何一步不满足都走标量，
+ * 避免在没开 AVX 的虚拟机里执行 ymm 指令触发 #UD。 */
+static int zz_cpu_has_avx2(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    unsigned a, b, c, d;
+    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1u), "c"(0u));
+    if ((c & ((1u << 27) | (1u << 28))) != ((1u << 27) | (1u << 28)))
+        return 0;                        /* 无 AVX，或无 OSXSAVE */
+    unsigned max_leaf;
+    __asm__ volatile("cpuid" : "=a"(max_leaf), "=b"(b), "=c"(c), "=d"(d) : "a"(0u));
+    if (max_leaf < 7) return 0;
+    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(7u), "c"(0u));
+    if (!(b & (1u << 5))) return 0;      /* 无 AVX2 */
+    __asm__ volatile("xgetbv" : "=a"(a), "=d"(d) : "c"(0u));
+    return (a & 6u) == 6u;               /* XMM + YMM 都已开启 */
+#else
+    return 0;
+#endif
+}
+
+static void zz_kernel_init(void) {
+    if (zz_kernel_ready) return;
+#ifdef P4_HAVE_AVX2
+#if defined(__GNUC__)
+    if (zz_cpu_has_avx2()) {
+        zz_encode_fn = zz_encode_avx2;
+        zz_decode_fn = zz_decode_avx2;
+        zz_kernel_name = "avx2";
+    }
+#endif
+#endif
+    zz_kernel_ready = 1;
+}
+
+const char *p4_zigzag_kernel(void) {
+    zz_kernel_init();
+    return zz_kernel_name;
+}
+
+/* 批量编码：in 可指向 out 本身（原地），逐元素无交叉依赖。
+ * 返回编出的整数个数（= n），0 表示调用参数非法或未探测到内核。 */
+size_t p4_zigzag_encode_batch(int64_t *in, size_t n, int64_t *out) {
+    if (!in || !out) return 0;
+    zz_kernel_init();
+    zz_encode_fn(in, n, out);
+    return n;
+}
+
+size_t p4_zigzag_decode_batch(int64_t *in, size_t n, int64_t *out) {
+    if (!in || !out) return 0;
+    zz_kernel_init();
+    zz_decode_fn(in, n, out);
+    return n;
+}
+
 size_t p4_rle_bytes(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
     size_t k = 0;
     for (size_t i = 0; i < n; ) {

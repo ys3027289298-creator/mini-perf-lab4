@@ -58,6 +58,14 @@ size_t p4_varint_decode(const uint8_t *in, size_t n, uint64_t *out);
 uint64_t p4_zigzag_encode(int64_t v);
 int64_t  p4_zigzag_decode(uint64_t v);
 
+/* ---- 批量 zigzag：整批连续缓冲一次进出（原位/异地均可） ----
+ * 编码：out[i] = (in[i] << 1) ^ (in[i] >> 63)（算术右移），零映射回零。
+ * 解码：out[i] = (u >> 1) ^ -(u & 1)。成功返回 n；in/out 为空指针返回 0。 */
+size_t p4_zigzag_encode_batch(int64_t *in, size_t n, int64_t *out);
+size_t p4_zigzag_decode_batch(int64_t *in, size_t n, int64_t *out);
+/* 实际使用的内核："avx2" 或 "scalar"（运行时 CPUID 探测一次）。 */
+const char *p4_zigzag_kernel(void);
+
 /* ---- 第二批：字节级 RLE 与打包 ---- */
 size_t p4_rle_bytes(const uint8_t *in, size_t n, uint8_t *out, size_t cap);
 size_t p4_rle_unbytes(const uint8_t *in, size_t n, uint8_t *out, size_t cap);
