@@ -27,6 +27,18 @@ uint32_t p4_base64_len(size_t n);
 size_t   p4_base64_encode(const uint8_t *in, size_t n, char *out, size_t cap);
 size_t   p4_hex_encode(const uint8_t *in, size_t n, char *out, size_t cap);
 int      p4_hex_decode(const char *in, size_t n, uint8_t *out, size_t cap);
+
+/*
+ * 快速十六进制解码：AVX2 / SSSE3 / 标量表查找 运行时分发。
+ * 语义与 p4_hex_decode 相同；p4_hex_fast_path 返回实际命中的路径名。
+ */
+int          p4_hex_decode_fast(const char *in, size_t n, uint8_t *out, size_t cap);
+const char  *p4_hex_fast_path(void);
+/* 测试钩子：按 "scalar"/"ssse3"/"avx2" 强制路径；不支持的路径返回 -2 */
+int          p4_hex_decode_forced(const char *in, size_t n, uint8_t *out,
+                                  size_t cap, const char *path);
+/* 只测 C 内核耗时（纳秒），失败返回 -1 */
+long         p4_hex_decode_fast_timed(const char *in, size_t n, uint8_t *out, size_t cap);
 unsigned p4_gray_encode(unsigned x);
 unsigned p4_gray_decode(unsigned x);
 

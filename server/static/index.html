@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>十六进制解码 · 编解码路径</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #1a2027; --line: #2a343f;
+    --fg: #d8dee4; --muted: #8b98a5; --accent: #4c9aff;
+    --ok: #3fb950; --bad: #f85149;
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 14px/1.5 -apple-system, "Segoe UI", "PingFang SC",
+         "Microsoft YaHei", sans-serif; background:var(--bg); color:var(--fg); }
+  header { padding:20px 28px; border-bottom:1px solid var(--line);
+           display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  header .path { color:var(--accent); font-family:ui-monospace,monospace; }
+  main { padding:24px 28px; max-width:1100px; margin:0 auto; }
+  .card { background:var(--panel); border:1px solid var(--line);
+          border-radius:10px; padding:18px 20px; margin-bottom:22px; }
+  textarea { width:100%; min-height:96px; background:#0d1117; color:var(--fg);
+             border:1px solid var(--line); border-radius:8px; padding:12px;
+             font-family:ui-monospace,monospace; resize:vertical; }
+  .row { display:flex; gap:12px; align-items:center; margin-top:12px; flex-wrap:wrap; }
+  button { background:var(--accent); color:#08111f; border:0; border-radius:8px;
+           padding:9px 18px; font-weight:600; cursor:pointer; }
+  button.secondary { background:transparent; color:var(--muted);
+                     border:1px solid var(--line); }
+  .verdict { font-weight:600; }
+  .verdict.ok { color:var(--ok); } .verdict.bad { color:var(--bad); }
+  .muted { color:var(--muted); }
+  .stats { display:flex; gap:26px; flex-wrap:wrap; }
+  .stat b { display:block; font-size:22px; font-family:ui-monospace,monospace; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:9px 10px; border-bottom:1px solid var(--line);
+           font-family:ui-monospace,monospace; }
+  th { color:var(--muted); font-weight:500; }
+  td.code { max-width:230px; overflow:hidden; text-overflow:ellipsis;
+            white-space:nowrap; color:var(--muted); }
+  .pill { padding:2px 9px; border-radius:999px; font-size:12px; }
+  .pill.ok { background:rgba(63,185,80,.15); color:var(--ok); }
+  .pill.invalid { background:rgba(248,81,73,.15); color:var(--bad); }
+  .us { color:var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>十六进制解码 · 服务端编解码路径</h1>
+  <span class="path" id="cpu-path">path: …</span>
+  <span class="muted">每批解码后写库，前端按接口看每批解完多长</span>
+</header>
+<main>
+  <section class="card">
+    <textarea id="input" spellcheck="false">48656c6c6f20776f726c6421</textarea>
+    <div class="row">
+      <button onclick="decodeBatch()">解码这一批</button>
+      <button class="secondary" onclick="loadSample(4800)">填 4800 字节样例</button>
+      <span id="verdict" class="verdict"></span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="stats" id="stats"></div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="margin:0 0 12px">
+      <strong>批次记录</strong>
+      <button class="secondary" onclick="refresh()">刷新</button>
+    </div>
+    <table>
+      <thead><tr>
+        <th>id</th><th>时间</th><th>输入字符</th><th>输出字节</th>
+        <th>解完耗时</th><th>路径</th><th>状态</th><th>sha256(前16)</th>
+      </tr></thead>
+      <tbody id="rows"><tr><td colspan="8" class="muted">加载中…</td></tr></tbody>
+    </table>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+function fmtUs(us) {
+  if (us < 1000) return us.toFixed(2) + ' µs';
+  if (us < 1e6) return (us / 1000).toFixed(3) + ' ms';
+  return (us / 1e6).toFixed(3) + ' s';
+}
+
+async function decodeBatch() {
+  const v = $('verdict');
+  v.className = 'verdict muted'; v.textContent = '解码中…';
+  try {
+    const r = await fetch('/api/decode', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({data: $('input').value})
+    });
+    const j = await r.json();
+    if (j.status === 'ok') {
+      v.className = 'verdict ok';
+      v.textContent = `成功：${j.n_bytes} 字节，耗时 ${fmtUs(j.elapsed_us)}`;
+    } else {
+      v.className = 'verdict bad';
+      v.textContent = `失败：${j.error}`;
+    }
+    await refresh();
+  } catch (e) {
+    v.className = 'verdict bad'; v.textContent = '请求失败：' + e;
+  }
+}
+
+async function loadSample(nbytes) {
+  let s = '';
+  for (let i = 0; i < nbytes; i++) s += ((i * 37) & 0xff).toString(16).padStart(2, '0');
+  $('input').value = s;
+}
+
+async function refresh() {
+  const [b, st] = await Promise.all([
+    fetch('/api/batches').then(r => r.json()),
+    fetch('/api/stats').then(r => r.json())
+  ]);
+  $('cpu-path').textContent = 'path: ' + (b.batches[0]?.path || '…');
+  $('stats').innerHTML = [
+    ['批次数', st.batches], ['累计输入字符', st.total_chars],
+    ['累计输出字节', st.total_bytes],
+    ['平均每批耗时', fmtUs(st.avg_elapsed_us || 0)],
+    ['累计解码耗时', fmtUs(st.total_elapsed_us || 0)]
+  ].map(([k, val]) => `<div class="stat"><span class="muted">${k}</span><b>${val}</b></div>`)
+    .join('');
+  $('rows').innerHTML = b.batches.length ? b.batches.map(x => `
+    <tr>
+      <td>${x.id}</td><td>${x.created_at}</td>
+      <td>${x.n_chars}</td><td>${x.n_bytes}</td>
+      <td class="us">${fmtUs(x.elapsed_us)}</td>
+      <td>${x.path}</td>
+      <td><span class="pill ${x.status}">${x.status}</span></td>
+      <td class="code">${(x.sha256 || x.error || '').slice(0, 16)}</td>
+    </tr>`).join('')
+    : '<tr><td colspan="8" class="muted">暂无记录</td></tr>';
+}
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
