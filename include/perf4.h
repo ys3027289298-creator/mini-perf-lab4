@@ -81,4 +81,38 @@ uint32_t p4_gray_to_bin(uint32_t g);
 unsigned p4_bit_width(uint32_t x);
 unsigned p4_popcount64(uint64_t x);
 
+/* ---- 批量循环右转（任务书任务，源文件 src/rotr_batch.c） ----
+ *
+ * 任务原文的位接线约定：“右转 k 位之后，最低 k 位是原来最高 k 位”，
+ * 即结果第 b 位 = 输入第 (b-k) mod 32 位，输入第 i 位搬到 (i+k) mod 32：
+ *     y = (x << k) | (x >> (32 - k))
+ * 其中 k 先 & 31：k==0（含 k==32）为恒等，原值不动。
+ * 这条接线在 C 的位下标约定下与本文件早先的 p4_rotl 公式相同；
+ * 注意它与 perf4.c 中按 C 位移习惯命名的标量 p4_rotr
+ * （(x>>k)|(x<<(32-k))，其最高 k 位接原最低 k 位）方向相反。
+ * 批量任务一律以任务书给定的“最低 k 位接原最高 k 位”为准。
+ */
+
+/* 单值导出版：任务书口径，k 任意，内部 &31；k=0/32 返回原值。 */
+uint32_t p4_rotr_task_u32(uint32_t x, unsigned k);
+
+/* 整批原地旋转 n 个 uint32（任务书口径）。k&31==0 时不写内存。
+ * 运行时分派 AVX-512 rolv -> AVX2 shift-or -> 标量；大缓冲按块多线程，
+ * 线程数取 min(在线核数, 8)，可用环境变量 P4_ROTR_WORKERS=1 关闭多线程。 */
+void p4_rotr_parallel(uint32_t *p, size_t n, unsigned k);
+
+/* 导出 ABI 批量异址版：out[i] = 任务书口径 rotr(in[i], k)。
+ * in 可与 out 同址。返回 0 成功，-1 空指针。 */
+int p4_rotr_batch(const uint32_t *in, size_t n, uint32_t *out, unsigned k);
+
+/* 强制走标量循环（基准/可移植性对照用）。 */
+void p4_rotr_array_scalar(uint32_t *p, size_t n, unsigned k);
+
+/* 当前分派级别：2 = AVX-512, 1 = AVX2, 0 = 标量。
+ * 可用 P4_ROTR_FORCE=scalar|avx2|avx512 覆盖。 */
+int p4_rotr_dispatch(void);
+
+/* 当前生效的批处理线程数。 */
+unsigned p4_rotr_workers(void);
+
 #endif
