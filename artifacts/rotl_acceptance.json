@@ -1,0 +1,24 @@
+{
+  "lib": "/home/ys/feedback/uidreczz28k8WjDC8e2/build/plain/libperf4.so",
+  "dispatch": "avx512",
+  "workers": 8,
+  "n": 300000000,
+  "k": 5,
+  "budget_ms": 79.0,
+  "best_ms": 60.20726599945192,
+  "mean_ms": 63.3928449999855,
+  "max_ms": 70.85721500061481,
+  "gb_per_s": 39.8622983482068,
+  "criteria": {
+    "all_bits_present": true,
+    "popcount_preserved": true,
+    "per_value_vs_reference": true,
+    "global_bit_count_rotated": true,
+    "rot0_identity": true,
+    "rot32_identity": true,
+    "rot5_twice_eq_rot10": true,
+    "within_79ms": true,
+    "copy_path_1m_correct": true
+  },
+  "all_pass": true
+}

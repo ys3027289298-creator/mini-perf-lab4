@@ -81,4 +81,27 @@ uint32_t p4_gray_to_bin(uint32_t g);
 unsigned p4_bit_width(uint32_t x);
 unsigned p4_popcount64(uint64_t x);
 
+/* ---- 批量循环左移（源文件 src/rotl_batch.c） ---- */
+
+/* 单值导出版：k 任意，内部 &31。 */
+uint32_t p4_rotl_u32(uint32_t x, unsigned k);
+
+/* 整批原地旋转 n 个 uint32。k&31==0 时不写内存（原值）。
+ * 运行时分派 AVX-512 -> AVX2 -> 标量，大缓冲按块多线程。
+ * 线程数取 min(在线核数, 8)，可用环境变量 P4_ROTL_WORKERS=1 关闭多线程。 */
+void p4_rotl_parallel(uint32_t *p, size_t n, unsigned k);
+
+/* 导出 ABI 批量异址版：out[i] = rotl(in[i], k)。in 可与 out 同址。
+ * 返回 0 成功，-1 空指针。 */
+int p4_rotl_batch(const uint32_t *in, size_t n, uint32_t *out, unsigned k);
+
+/* 强制走标量循环（基准/可移植性对照用）。 */
+void p4_rotl_array_scalar(uint32_t *p, size_t n, unsigned k);
+
+/* 当前分派级别：2 = AVX-512, 1 = AVX2, 0 = 标量。 */
+int p4_rotl_dispatch(void);
+
+/* 当前生效的批处理线程数。 */
+unsigned p4_rotl_workers(void);
+
 #endif

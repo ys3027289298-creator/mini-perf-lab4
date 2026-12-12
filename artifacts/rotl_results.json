@@ -1,0 +1,56 @@
+{
+  "lib": "/home/ys/feedback/uidreczz28k8WjDC8e2/build/plain/libperf4.so",
+  "dispatch": "avx512",
+  "workers": 8,
+  "sizes": [
+    {
+      "n": 10000,
+      "copy_ms": 0.0027209998734178953,
+      "inplace_ms": 0.0012209993656142615,
+      "copy_ns_per_value": 0.27209998734178953,
+      "inplace_ns_per_value": 0.12209993656142616,
+      "copy_correct": true,
+      "inplace_correct": true,
+      "criteria": true
+    },
+    {
+      "n": 1000000,
+      "copy_ms": 0.18179699964093743,
+      "inplace_ms": 0.03718800053320592,
+      "copy_ns_per_value": 0.18179699964093743,
+      "inplace_ns_per_value": 0.03718800053320592,
+      "copy_correct": true,
+      "inplace_correct": true,
+      "criteria": true
+    },
+    {
+      "n": 10000000,
+      "copy_ms": 2.0239969999238383,
+      "inplace_ms": 1.460808000047109,
+      "copy_ns_per_value": 0.20239969999238383,
+      "inplace_ns_per_value": 0.1460808000047109,
+      "copy_correct": true,
+      "inplace_correct": true,
+      "criteria": true
+    },
+    {
+      "n": 300000000,
+      "inplace_ms": 59.31401599991659,
+      "copy_ms": 58.48516700007167,
+      "inplace_ns_per_value": 0.19771338666638863,
+      "copy_ns_per_value": 0.19495055666690558,
+      "budget_ms": 79.0,
+      "inplace_within_budget": true,
+      "copy_within_budget": true,
+      "restored_after_17": true,
+      "criteria": true
+    }
+  ],
+  "scalar_call_ns": 402.76856000673433,
+  "criteria_all_pass": true,
+  "criteria": {
+    "small_sizes": true,
+    "big": true
+  },
+  "big_within_budget": true
+}
