@@ -34,9 +34,11 @@ uint32_t p4_swap16(uint32_t x) {
 int p4_parity(uint32_t x) { return (int)(p4_popcount(x) & 1u); }
 
 unsigned p4_next_pow2(unsigned x) {
-    unsigned p = 1;
-    while (p < x) p <<= 1;
-    return p;
+    /* 题目函数：不小于 x 的最小二次幂。旧实现是逐档移位循环（平均数次、
+     * 最坏 31 次迭代，且 x>2^31 时 unsigned 回绕会无限循环）；改用头文件
+     * 里的前导零 O(1) 核心，函数体与内联版本完全相同：
+     * 0->1、1->1、64->64、65->128、127->128。 */
+    return p4_next_pow2_u32((uint32_t)x);
 }
 
 int p4_is_pow2(unsigned x) { return x && !(x & (x - 1)); }
@@ -219,6 +221,21 @@ uint32_t p4_bit_floor(uint32_t x) {
 }
 
 uint32_t p4_bit_ceil(uint32_t x) { return x ? p4_next_pow2(x) : 1u; }
+
+int p4_next_pow2_i64(int64_t x, uint64_t *out) {
+    if (out == NULL) return -2;
+    if (x < 0) return -1; /* 负数不在题目域内：按失败约定返回，不改写 *out */
+    uint64_t u = (uint64_t)x;
+    if (u <= 1u) { *out = UINT64_C(1); return 0; } /* 0 -> 1、1 -> 1 */
+    unsigned k = 64u - (unsigned)__builtin_clzll(u - 1u); /* ceil(log2 u) */
+    *out = (k >= 64u) ? 0u : (UINT64_C(1) << k);
+    return 0;
+}
+
+size_t p4_next_pow2_batch(const uint32_t *restrict in, uint32_t *restrict out, size_t n) {
+    for (size_t i = 0; i < n; i++) out[i] = p4_next_pow2_u32(in[i]);
+    return n;
+}
 
 uint32_t p4_spread_bits(uint32_t x) {
     uint32_t r = 0;

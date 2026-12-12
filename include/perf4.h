@@ -3,6 +3,28 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/*
+ * 不小于 x 的最小二次幂（ceil power of two）热核心，O(1)。
+ * 题目五项契约：x == 0 -> 1；x == 1 -> 1；x 本身是二次幂 -> x
+ * （64 -> 64）；其余 -> 比 x 大的最近二次幂（65 -> 128、127 -> 128，
+ * 采样到的“65/127 都给 64”是向下取整的错误）。
+ * 走前导零硬件指令（gcc/clang 的 __builtin_clz，无 -march 时编译器落成
+ * bsr）；x <= 1 直接返回，避免 clz(0) 未定义。
+ * 域说明：返回类型是 uint32，x <= 2^31 时答案均可表示；x > 2^31 的非二次幂
+ * 真解为 2^32（超出 u32），本核心返回 0 作溢出标记（旧的逐档循环在该域
+ * 会因 unsigned 回绕死循环）；完整 64 位域请用 p4_next_pow2_i64。
+ * 放在头文件里是为了让紧循环里的每次求值内联成几条指令，满足
+ * “单次 <= 1 ns、一千万次 <= 10 ms”的吞吐预算；导出的 p4_next_pow2
+ * 是同一核心的 ABI 包装。
+ */
+static inline uint32_t p4_next_pow2_u32(uint32_t x) {
+    if (x <= 1u) return 1u;
+    /* y = x-1 >= 1；k = 32 - clz(y) 即 ceil(log2 x)，x<=2^31 时 k<=31 */
+    unsigned k = 32u - (unsigned)__builtin_clz(x - 1u);
+    if (k >= 32u) return 0u; /* x > 2^31：真解 2^32 超出 uint32 域 */
+    return 1u << k;
+}
+
 unsigned p4_popcount(uint32_t x);
 unsigned p4_clz(uint32_t x);
 unsigned p4_ctz(uint32_t x);
@@ -43,6 +65,18 @@ unsigned p4_next_set(uint32_t x, unsigned from);
 unsigned p4_prev_set(uint32_t x, unsigned from);
 uint32_t p4_bit_floor(uint32_t x);
 uint32_t p4_bit_ceil(uint32_t x);
+
+/*
+ * 带失败约定的 64 位入口（题目函数 p4_next_pow2 的宽域版本）：
+ * x >= 0 时返回 0，并把不小于 x 的最小二次幂写入 *out：
+ *   0 -> 1、1 -> 1、二次幂 -> 自身（支持到结果 2^63）；
+ * x < 0 返回 -1 且不改写 *out；out == NULL 返回 -2。
+ */
+int      p4_next_pow2_i64(int64_t x, uint64_t *out);
+
+/* 批量 ceil：对 n 个连续 uint32 输入单遍写满 out（in/out 不得别名），返回 n。
+ * 语义同 p4_next_pow2_u32；x > 2^31 的非二次幂输出 0（u32 域溢出标记）。 */
+size_t   p4_next_pow2_batch(const uint32_t *restrict in, uint32_t *restrict out, size_t n);
 uint32_t p4_spread_bits(uint32_t x);
 uint32_t p4_compress_bits(uint32_t x);
 
