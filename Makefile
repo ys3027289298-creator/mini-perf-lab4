@@ -1,29 +1,44 @@
 CC ?= gcc
-BASE ?= -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Iinclude -g -O2 -fPIC
+BASE := -D_POSIX_C_SOURCE=200809L -std=c11 -Wall -Wextra -Iinclude -g -fPIC
 MODE ?= plain
-CFLAGS := $(BASE)
+
+# plain：可移植基线（-O2，标量 5 段级联）；fast：AVX2 自动向量化
+ifeq ($(MODE),fast)
+CFLAGS := $(BASE) -O3 -march=native
+else
+CFLAGS := $(BASE) -O2
+endif
+
+OBJS = build/$(MODE)/perf4.o build/$(MODE)/gray_batch.o
 
 all: build/$(MODE)/libperf4.so build/$(MODE)/test_perf4
 
 build/$(MODE):
-	mkdir -p build/$(MODE)
+	mkdir -p $@
 
-build/$(MODE)/perf4.o: src/perf4.c | build/$(MODE)
+build/$(MODE)/%.o: src/%.c include/perf4.h | build/$(MODE)
 	$(CC) $(CFLAGS) -c $< -o $@
 
-build/$(MODE)/libperf4.so: build/$(MODE)/perf4.o
-	$(CC) -shared $< -o $@
+build/$(MODE)/libperf4.so: $(OBJS)
+	$(CC) -shared $(OBJS) -o $@
 
-build/$(MODE)/test_perf4: tests/test_perf4.c build/$(MODE)/perf4.o | build/$(MODE)
-	$(CC) $(CFLAGS) $< build/$(MODE)/perf4.o -o $@
+build/$(MODE)/test_perf4: tests/test_perf4.c $(OBJS) | build/$(MODE)
+	$(CC) $(CFLAGS) $< $(OBJS) -o $@
 
 test: all
 	./build/$(MODE)/test_perf4
+	python3 -I tests/test_gray.py
 
+# 同时产出 fast 库再跑基准
 bench: all
-	python3 bench/bench.py
+	$(MAKE) MODE=fast all
+	python3 -I bench/bench.py
+	python3 -I bench/bench_gray.py
+
+fast:
+	$(MAKE) MODE=fast all
 
 clean:
 	rm -rf build
 
-.PHONY: all test bench clean
+.PHONY: all test bench fast clean

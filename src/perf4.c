@@ -156,10 +156,19 @@ int p4_hex_decode(const char *in, size_t n, uint8_t *out, size_t cap) {
 }
 
 unsigned p4_gray_encode(unsigned x) { return x ^ (x >> 1); }
+
+/* 格雷码 -> 原码：原码第 i 位 = 格雷码第 i 位及以上的异或和，
+ * 等价于连续右移异或。必须做满 1/2/4/8/16 五段：
+ * 少做任何一段，低位以上就会整体错开（只做 1/2/4 时，
+ * 原码 0..7 仍对，从 8 起第一个就与真值差 7）。
+ * 五段都是无分支定长移位，单值耗时恒定，不随前导零个数变化。 */
 unsigned p4_gray_decode(unsigned x) {
-    unsigned r = 0;
-    while (x) { r ^= x; x >>= 1; }
-    return r;
+    x ^= x >> 1;
+    x ^= x >> 2;
+    x ^= x >> 4;
+    x ^= x >> 8;
+    x ^= x >> 16;
+    return x;
 }
 
 
@@ -406,9 +415,7 @@ void p4_bit_transpose32(uint32_t *rows) {
 }
 
 uint32_t p4_gray_to_bin(uint32_t g) {
-    uint32_t r = 0;
-    while (g) { r ^= g; g >>= 1; }
-    return r;
+    return (uint32_t)p4_gray_decode((unsigned)g);
 }
 
 unsigned p4_bit_width(uint32_t x) {

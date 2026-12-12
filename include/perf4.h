@@ -30,6 +30,14 @@ int      p4_hex_decode(const char *in, size_t n, uint8_t *out, size_t cap);
 unsigned p4_gray_encode(unsigned x);
 unsigned p4_gray_decode(unsigned x);
 
+/* ---- 批量格雷码：整段连续缓冲一次进出，原位/异地均可 ----
+ * 解码 = 完整的 5 段级联异或（1/2/4/8/16），对 32 位全宽正确；
+ * 编码 = x ^ (x >> 1)。成功返回 n；n==0 或空指针返回 0。
+ * 实际使用的内核："avx2" 或 "scalar"（运行时探测）。 */
+size_t p4_gray_decode_batch(const uint32_t *in, uint32_t *out, size_t n);
+size_t p4_gray_encode_batch(const uint32_t *in, uint32_t *out, size_t n);
+const char *p4_gray_kernel(void);
+
 
 /* ---- 第二批：位域操作 ---- */
 uint32_t p4_rotl(uint32_t x, unsigned k);
