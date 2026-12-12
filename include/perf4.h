@@ -81,4 +81,35 @@ uint32_t p4_gray_to_bin(uint32_t g);
 unsigned p4_bit_width(uint32_t x);
 unsigned p4_popcount64(uint64_t x);
 
+/* ---- 32 位 ZigZag：无符号数批量解码回有符号数 ----
+ * 映射与 64 位 p4_zigzag_* 同构，只是宽度收窄到 32 位：
+ *   encode(int32 v) = (uint32)(v << 1) ^ (uint32)(v >> 31 算术符号)
+ *   decode(uint32 u) = (int32)((u >> 1) ^ (0u - (u & 1u)))
+ * 关键边界：D(0)=0；D(1)=-1；D(2)=1；D(0xFFFFFFFF)=INT32_MIN(-2^31)，
+ * 即“最大那个无符号数解出来是负的一半”。E/D 互为双射，往返不变。 */
+uint32_t p4_zz32_encode(int32_t v);
+int32_t  p4_zz32_decode(uint32_t u);
+
+/* 批量接口，n 是值的个数（不是字节数）。n==0 时直接返回 0；
+ * n>0 且 in/out 为 NULL 返回 -1。返回 0 成功。 */
+int p4_zz32_encode32_batch(const int32_t *in, uint32_t *out, size_t n);
+int p4_zz32_decode32_batch(const uint32_t *in, int32_t *out, size_t n);
+
+/* 强制标量内核（参照实现 / 性能对照），语义与分派版本逐值一致 */
+int p4_zz32_encode32_batch_scalar(const int32_t *in, uint32_t *out, size_t n);
+int p4_zz32_decode32_batch_scalar(const uint32_t *in, int32_t *out, size_t n);
+
+/* 显式 SIMD 内核（仅在 CPU 支持时由分派器调用；直接调用前先查
+ * p4_zz32_fast_path()）。尾部不足一个向量的部分走标量。 */
+int p4_zz32_decode32_batch_avx2(const uint32_t *in, int32_t *out, size_t n);
+int p4_zz32_decode32_batch_avx512(const uint32_t *in, int32_t *out, size_t n);
+
+/* 原地解码：把 uint32 缓冲里的每个编码值就地换成解码后的位模式
+ * （int32_t 与 uint32_t 位表示相同）。 */
+int p4_zz32_decode32_inplace(uint32_t *buf, size_t n);
+
+/* 运行时快路径等级：0=scalar，2=AVX2，5=AVX-512F */
+int p4_zz32_fast_path(void);
+const char *p4_zz32_fast_path_name(void);
+
 #endif

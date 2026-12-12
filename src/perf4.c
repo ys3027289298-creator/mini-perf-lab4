@@ -422,3 +422,173 @@ unsigned p4_popcount64(uint64_t x) {
     for (int i = 0; i < 64; i++) if (x & (1ull << i)) c++;
     return c;
 }
+
+/* ================= 32 位 ZigZag：无符号解码回有符号（性能验收） =================
+ *
+ * 题面现象（旧的朴素解码）：正数解回来对、负数解回来是正、0 解回来是 -1。
+ * 根因是 ZigZag 解码必须按最低位补上“符号掩码”：
+ *     D(u) = (u >> 1) ^ (0 - (u & 1))
+ * 漏掉最后那个异或掩码（或把掩码算反）时，偶数值分支近似 u>>1，
+ * 于是编码成奇数的负数全部落到非负区间；而掩码写错时 u=0 也会被
+ * 异或成 0xFFFFFFFF，经 int32 重解释就是 -1。
+ *
+ * 本实现给出与 64 位 p4_zigzag_* 同构的 32 位规范映射，并提供
+ * 标量展开内核与 x86 AVX2 / AVX-512 运行时分派的整批解码，
+ * 一次 C 调用处理上亿个值，避免逐条 ctypes 封送。
+ */
+
+static inline uint32_t zz32_encode_kernel(int32_t v) {
+    uint32_t u = (uint32_t)v;
+    /* u>>31 对负数为 1、正数为 0；0u - 该值即 0xFFFFFFFF / 0 符号掩码 */
+    return (u << 1) ^ (0u - (u >> 31));
+}
+
+static inline int32_t zz32_decode_kernel(uint32_t u) {
+    uint32_t r = (u >> 1) ^ (0u - (u & 1u));
+    return (int32_t)r;
+}
+
+uint32_t p4_zz32_encode(int32_t v) { return zz32_encode_kernel(v); }
+int32_t  p4_zz32_decode(uint32_t u) { return zz32_decode_kernel(u); }
+
+int p4_zz32_encode32_batch_scalar(const int32_t *in, uint32_t *out, size_t n) {
+    if (n == 0) return 0;
+    if (in == NULL || out == NULL) return -1;
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        out[i]     = zz32_encode_kernel(in[i]);
+        out[i + 1] = zz32_encode_kernel(in[i + 1]);
+        out[i + 2] = zz32_encode_kernel(in[i + 2]);
+        out[i + 3] = zz32_encode_kernel(in[i + 3]);
+    }
+    for (; i < n; i++) out[i] = zz32_encode_kernel(in[i]);
+    return 0;
+}
+
+int p4_zz32_decode32_batch_scalar(const uint32_t *in, int32_t *out, size_t n) {
+    if (n == 0) return 0;
+    if (in == NULL || out == NULL) return -1;
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        out[i]     = zz32_decode_kernel(in[i]);
+        out[i + 1] = zz32_decode_kernel(in[i + 1]);
+        out[i + 2] = zz32_decode_kernel(in[i + 2]);
+        out[i + 3] = zz32_decode_kernel(in[i + 3]);
+    }
+    for (; i < n; i++) out[i] = zz32_decode_kernel(in[i]);
+    return 0;
+}
+
+int p4_zz32_decode32_inplace(uint32_t *buf, size_t n) {
+    if (n == 0) return 0;
+    if (buf == NULL) return -1;
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        buf[i]     = (uint32_t)zz32_decode_kernel(buf[i]);
+        buf[i + 1] = (uint32_t)zz32_decode_kernel(buf[i + 1]);
+        buf[i + 2] = (uint32_t)zz32_decode_kernel(buf[i + 2]);
+        buf[i + 3] = (uint32_t)zz32_decode_kernel(buf[i + 3]);
+    }
+    for (; i < n; i++) buf[i] = (uint32_t)zz32_decode_kernel(buf[i]);
+    return 0;
+}
+
+#if defined(__GNUC__) && (defined(__x86_64__) || defined(__i386__))
+#include <immintrin.h>
+
+/* 每条向量指令做 8 个 uint32：
+ *   s    = u >> 1
+ *   mask = 0 - (u & 1)   （偶 0x00000000 / 奇 0xFFFFFFFF）
+ *   r    = s ^ mask
+ * 与标量内核逐位一致。
+ *
+ * 通用缓冲（例如 Python array('I') 的用户指针常为 mmap 基址 +16，
+ * 模 32/64 余 16）未必向量对齐：先用标量前缀把【输出】抬到向量
+ * 对齐边界，再整段用对齐 MOVNT 流式存储（顺序写、绕过 RFO）；
+ * 输入一律 loadu（对齐与否都安全），末尾不足一个向量走标量。 */
+__attribute__((target("avx2")))
+int p4_zz32_decode32_batch_avx2(const uint32_t *in, int32_t *out, size_t n) {
+    if (n == 0) return 0;
+    if (in == NULL || out == NULL) return -1;
+    const __m256i one = _mm256_set1_epi32(1);
+    const __m256i zero = _mm256_setzero_si256();
+    size_t i = 0;
+    size_t pad = (size_t)((~(uintptr_t)out + 1) & (uintptr_t)31) / sizeof(uint32_t);
+    if (pad > n) pad = n;
+    for (; i < pad; i++) out[i] = zz32_decode_kernel(in[i]);
+    for (; i + 8 <= n; i += 8) {
+        __m256i v = _mm256_loadu_si256((const __m256i *)(const void *)(in + i));
+        __m256i s = _mm256_srli_epi32(v, 1);
+        __m256i odd = _mm256_and_si256(v, one);
+        __m256i mask = _mm256_sub_epi32(zero, odd);
+        __m256i r = _mm256_xor_si256(s, mask);
+        _mm256_stream_si256((__m256i *)(void *)(out + i), r);
+    }
+    _mm_sfence();
+    for (; i < n; i++) out[i] = zz32_decode_kernel(in[i]);
+    return 0;
+}
+
+/* 16 个 uint32/轮，逻辑与 AVX2 版本相同；Zen 上虽可能双泵 256 位，
+ * 指令数更少、前端压力更低。前缀把输出抬到 64 字节边界后用 512 位
+ * 对齐流式存储。 */
+__attribute__((target("avx512f")))
+int p4_zz32_decode32_batch_avx512(const uint32_t *in, int32_t *out, size_t n) {
+    if (n == 0) return 0;
+    if (in == NULL || out == NULL) return -1;
+    const __m512i one = _mm512_set1_epi32(1);
+    const __m512i zero = _mm512_setzero_si512();
+    size_t i = 0;
+    size_t pad = (size_t)((~(uintptr_t)out + 1) & (uintptr_t)63) / sizeof(uint32_t);
+    if (pad > n) pad = n;
+    for (; i < pad; i++) out[i] = zz32_decode_kernel(in[i]);
+    for (; i + 16 <= n; i += 16) {
+        __m512i v = _mm512_loadu_si512((const void *)(in + i));
+        __m512i s = _mm512_srli_epi32(v, 1);
+        __m512i odd = _mm512_and_si512(v, one);
+        __m512i mask = _mm512_sub_epi32(zero, odd);
+        __m512i r = _mm512_xor_si512(s, mask);
+        _mm512_stream_si512((void *)(out + i), r);
+    }
+    _mm_sfence();
+    for (; i < n; i++) out[i] = zz32_decode_kernel(in[i]);
+    return 0;
+}
+
+static int zz32_cpu_level(void) {
+    __builtin_cpu_init();
+    if (__builtin_cpu_supports("avx512f")) return 5;
+    if (__builtin_cpu_supports("avx2")) return 2;
+    return 0;
+}
+#else
+int p4_zz32_decode32_batch_avx2(const uint32_t *in, int32_t *out, size_t n) {
+    return p4_zz32_decode32_batch_scalar(in, out, n);
+}
+int p4_zz32_decode32_batch_avx512(const uint32_t *in, int32_t *out, size_t n) {
+    return p4_zz32_decode32_batch_scalar(in, out, n);
+}
+static int zz32_cpu_level(void) { return 0; }
+#endif
+
+int p4_zz32_fast_path(void) { return zz32_cpu_level(); }
+
+const char *p4_zz32_fast_path_name(void) {
+    switch (zz32_cpu_level()) {
+    case 5: return "avx512f";
+    case 2: return "avx2";
+    default: return "scalar";
+    }
+}
+
+int p4_zz32_decode32_batch(const uint32_t *in, int32_t *out, size_t n) {
+    int level = zz32_cpu_level();
+    if (level >= 5) return p4_zz32_decode32_batch_avx512(in, out, n);
+    if (level >= 2) return p4_zz32_decode32_batch_avx2(in, out, n);
+    return p4_zz32_decode32_batch_scalar(in, out, n);
+}
+
+int p4_zz32_encode32_batch(const int32_t *in, uint32_t *out, size_t n) {
+    /* 编码侧门槛未作要求，标量展开已足够（与解码标量同量级） */
+    return p4_zz32_encode32_batch_scalar(in, out, n);
+}
