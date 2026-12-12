@@ -1,0 +1,87 @@
+== verify_zigzag32_encode @ 2026-12-12T05:23:02Z ==
+== host: Linux zz 6.18.33.2-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Thu Jun 18 21:54:43 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux
+== load: 12.25 13.26 15.42
+make[1]: Entering directory '/home/ys/feedback/uidreczz28kB9ZXdnhH'
+./build/plain/test_perf4
+popcount 0xF0F0 -> 8 (expect 8)
+clz 1 -> 31 (expect 31)
+ctz 8 -> 3 (expect 3)
+reverse 1 -> 0x80000000
+swap16 0x11223344 -> 0x44332211
+parity 7 -> 1 (expect 1)
+next_pow2 100 -> 128 (expect 128)
+is_pow2 64 -> 1
+bm count -> 12
+bm first zero -> 8 (expect 8)
+crc32 0x0d4a1185 slow 0x0d4a1185 (equal)
+adler32 0x1a0b045d
+mix 0x3c46c9dc
+b64 YWJj (expect YWJj)
+hex 616263 (expect 616263)
+hex back 3
+gray 7 -> 4 decode -> 7
+b64_len 3 -> 4
+./build/plain/test_zigzag32_encode_c
+ZZ32ENC_C_FAST_PATH=avx512f level=5
+ok   向量表：题面采样点（正/负/零）与 32 位边界全部正确
+ok   G1 负数编码：2000000 个负数全部编成无符号正数，不再是负值
+ok   G2 零值：单值/批量/原地 E(0)=0，不再出现 -1
+ok   G3 一编码：E(1)=2（D(2)=1 往返一致）
+ok   G4 解码回到原值：2000000 个值（含一半负数）往返逐位一致
+ok   G4 E(D(u))=u：2000000 个随机 uint32 位模式往来复原
+ok   G5 批量/尾长/原地/AVX2/AVX-512/并行：全部与标量参考逐值一致
+ok   G5 参数校验与同址编码：错误返回码正确，同址结果与异地一致
+TEST_ZZ32ENC_C checks=12000136 failures=0 -> PASS
+python3 -I tests/test_zigzag32_encode_py.py
+test_bytes_and_memoryview_input (__main__.TestZz32Buffers.test_bytes_and_memoryview_input) ... ok
+test_empty (__main__.TestZz32Buffers.test_empty) ... ok
+test_fast_path_available (__main__.TestZz32Buffers.test_fast_path_available) ... ok
+test_g4_batch_roundtrip (__main__.TestZz32Buffers.test_g4_batch_roundtrip) ... ok
+test_inplace_returns_same_object (__main__.TestZz32Buffers.test_inplace_returns_same_object) ... ok
+test_input_not_modified (__main__.TestZz32Buffers.test_input_not_modified) ... ok
+test_input_validation (__main__.TestZz32Buffers.test_input_validation) ... ok
+test_list_input (__main__.TestZz32Buffers.test_list_input) ... ok
+test_out_buffer_reuse (__main__.TestZz32Buffers.test_out_buffer_reuse) ... ok
+test_anchor_vectors (__main__.TestZz32Vectors.test_anchor_vectors) ... ok
+test_g1_negatives_become_positive (__main__.TestZz32Vectors.test_g1_negatives_become_positive) ... ok
+test_g2_zero_is_zero (__main__.TestZz32Vectors.test_g2_zero_is_zero) ... ok
+test_g3_one_is_two (__main__.TestZz32Vectors.test_g3_one_is_two) ... ok
+test_slow_py_matches_c (__main__.TestZz32Vectors.test_slow_py_matches_c) ... ok
+
+----------------------------------------------------------------------
+Ran 14 tests in 0.111s
+
+OK
+TEST_ZZ32ENC_PY_RESULT=PASS tests_run=14
+make[1]: Leaving directory '/home/ys/feedback/uidreczz28kB9ZXdnhH'
+>> make test exit=0
+make[1]: Entering directory '/home/ys/feedback/uidreczz28kB9ZXdnhH'
+./build/plain/zigzag32_encode_bench_c
+ZZ32ENC_C_INFO fast_path=avx512f level=5
+ZZ32ENC_C_CORRECTNESS=PASS anchors=7 batch_check=1000003 all_kernels_agree
+ZZ32ENC_C_ENCODE_100M_ROUNDS=25 min_ms=19.727 median_ms=20.986 mean_ms=23.730 median_ns_per_value=0.2099 limit_ms=36.0 gate_stat=min GATE=PASS
+ZZ32ENC_C_ENCODE_100M_MEDIAN_GATE=PASS median_ms=20.986 (median<=limit 时典型轮也达标)
+ZZ32ENC_C_ENCODE_100M_SPEEDUP_VS_LIMIT min=1.82x median=1.72x
+ZZ32ENC_C_ENCODE_200M_ROUNDS=25 min_ms=38.967 median_ms=40.702 mean_ms=42.708 median_ns_per_value=0.2035 limit_ms=72.0 gate_stat=min GATE=PASS
+ZZ32ENC_C_ENCODE_200M_MEDIAN_GATE=PASS median_ms=40.702 (median<=limit 时典型轮也达标)
+ZZ32ENC_C_ENCODE_200M_SPEEDUP_VS_LIMIT min=1.85x median=1.77x
+ZZ32ENC_C_FULL_CHECKSUM=PASS n=200000000 checksum=0x986aa5a9562a46b9
+ZZ32ENC_C_COMPARE_scalar_100M median_ms=49.706 min_ms=43.876 ns_per=0.4971
+ZZ32ENC_C_COMPARE_avx2_100M median_ms=42.425 min_ms=35.809 ns_per=0.4242
+ZZ32ENC_C_COMPARE_avx512_100M median_ms=56.801 min_ms=48.435 ns_per=0.5680
+ZZ32ENC_C_SINK=10982772787365454708
+ZZ32ENC_C_RESULT=PASS
+python3 -I bench/zigzag32_encode_bench_py.py
+ZZ32ENC_PY_INFO fast_path=avx512f level=5
+ZZ32ENC_PY_ANCHORS=PASS count=7
+ZZ32ENC_PY_ENCODE_100M n=100000000 min_ms=19.931 median_ms=22.456 mean_ms=22.577 ns_per_value=0.2246 limit_ms=36.0 gate_stat=min GATE=PASS
+ZZ32ENC_PY_ENCODE_100M MEDIAN_GATE=PASS median_ms=22.456
+ZZ32ENC_PY_ENCODE_200M n=200000000 min_ms=40.962 median_ms=47.602 mean_ms=50.376 ns_per_value=0.2380 limit_ms=72.0 gate_stat=min GATE=PASS
+ZZ32ENC_PY_ENCODE_200M MEDIAN_GATE=PASS median_ms=47.602
+ZZ32ENC_PY_ROUNDTRIP=PASS n=200000000
+ZZ32ENC_PY_PER_CALL_US=0.513 (10000 次单值封送)
+ZZ32ENC_PY_RESULT=PASS
+make[1]: Leaving directory '/home/ys/feedback/uidreczz28kB9ZXdnhH'
+>> make bench-zz32enc exit=0
+>> markers: C_RESULT=1 PY_RESULT=1 C_TEST=1 PY_TEST=1 G2=1 G3=1
+ZZ32ENC_VERIFY_ALL_PASS

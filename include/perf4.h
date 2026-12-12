@@ -81,4 +81,37 @@ uint32_t p4_gray_to_bin(uint32_t g);
 unsigned p4_bit_width(uint32_t x);
 unsigned p4_popcount64(uint64_t x);
 
+/* ---- 32 位 ZigZag：有符号数编成无符号数 ----
+ * 映射与 64 位 p4_zigzag_* 同构，只是宽度收窄到 32 位：
+ *   E(int32 v) = (uint32)v << 1 ^ (uint32)(v >> 31 算术符号)
+ *   D(uint32 u) = (int32)((u >> 1) ^ (0u - (u & 1u)))
+ * 规范锚点：E(0)=0、E(-1)=1、E(1)=2、E(INT32_MIN)=0xFFFFFFFF；
+ * 负数编完落在正区间（符号位被搬到最低位），因此“编成无符号数”后
+ * 最高位恒为 0，不会出现编完还是负的现象。E/D 互为双射。 */
+uint32_t p4_zz32_encode(int32_t v);
+int32_t  p4_zz32_decode(uint32_t u);
+
+/* 批量接口，n 是值的个数（不是字节数）。n==0 直接返回 0；
+ * n>0 且 in/out 为 NULL 返回 -1。成功返回 0。
+ * 编码输出缓冲元素类型为 uint32_t，原地编码请用 p4_zz32_encode32_inplace。 */
+int p4_zz32_encode32_batch(const int32_t *in, uint32_t *out, size_t n);
+int p4_zz32_decode32_batch(const uint32_t *in, int32_t *out, size_t n);
+
+/* 原地编码：把 int32 缓冲里的每个值就地换成编码后的位模式
+ * （int32_t 与 uint32_t 位表示相同，缓冲需按 uint32_t 对齐解释）。 */
+int p4_zz32_encode32_inplace(uint32_t *buf, size_t n);
+
+/* 强制标量内核（参照实现 / 性能对照），语义与分派版本逐值一致。 */
+int p4_zz32_encode32_batch_scalar(const int32_t *in, uint32_t *out, size_t n);
+int p4_zz32_encode32_inplace_scalar(uint32_t *buf, size_t n);
+
+/* 显式 SIMD 内核（仅在 CPU 支持时由分派器调用；直接调用前先查
+ * p4_zz32_fast_path()）。尾部不足一个向量的部分走标量。 */
+int p4_zz32_encode32_batch_avx2(const int32_t *in, uint32_t *out, size_t n);
+int p4_zz32_encode32_batch_avx512(const int32_t *in, uint32_t *out, size_t n);
+
+/* 运行时快路径等级：0=scalar，2=AVX2，5=AVX-512F */
+int p4_zz32_fast_path(void);
+const char *p4_zz32_fast_path_name(void);
+
 #endif
