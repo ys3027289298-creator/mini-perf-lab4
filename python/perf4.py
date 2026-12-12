@@ -25,6 +25,8 @@ _LIB.p4_adler32.argtypes = [_CP, _SZ]; _LIB.p4_adler32.restype = _U
 _LIB.p4_bitmap_count.argtypes = [_CP, _SZ]; _LIB.p4_bitmap_count.restype = _SZ
 _LIB.p4_reverse_bits.argtypes = [_U]; _LIB.p4_reverse_bits.restype = _U
 _LIB.p4_swap16.argtypes = [_U]; _LIB.p4_swap16.restype = _U
+_LIB.p4_bitmap_pext.argtypes = [_CP, _CP, ctypes.c_void_p, _SZ]
+_LIB.p4_bitmap_pext.restype = _SZ
 
 
 def popcount(x): return _LIB.p4_popcount(x)
@@ -34,3 +36,20 @@ def adler32(b): return _LIB.p4_adler32(b, len(b))
 def bitmap_count(bm, nbits): return _LIB.p4_bitmap_count(bm, nbits)
 def reverse(x): return _LIB.p4_reverse_bits(x)
 def swap16(x): return _LIB.p4_swap16(x)
+
+
+def bitmap_pext(data, mask, nbits=None):
+    """PEXT 式位图压缩：mask 为 1 的位按先后抽出、压紧到输出低位。
+
+    data/mask 为等长 bytes；nbits 默认为 8*len(mask)。
+    返回 (out_bytes, ones)，out_bytes 与输入等长、尾部清零。
+    """
+    if len(data) != len(mask):
+        raise ValueError("data 与 mask 必须等长")
+    if nbits is None:
+        nbits = len(mask) * 8
+    if nbits > len(mask) * 8:
+        raise ValueError("nbits 超出缓冲长度")
+    out = ctypes.create_string_buffer(len(mask))
+    ones = _LIB.p4_bitmap_pext(data, mask, out, nbits)
+    return out.raw, ones

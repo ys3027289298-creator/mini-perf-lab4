@@ -81,4 +81,12 @@ uint32_t p4_gray_to_bin(uint32_t g);
 unsigned p4_bit_width(uint32_t x);
 unsigned p4_popcount64(uint64_t x);
 
+/* ---- 位图并行位抽取（PEXT 式压缩） ----
+ * 把 data 中 mask 为 1 的那些位按原有先后顺序抽出，压紧写入 out 的低位
+ * （第 k 个被选中的位 -> out 的第 k 位）。返回 mask 中为 1 的位数，
+ * 该数也等于 out 中为 1 的位数；out 其余位清零。支持 in-place（out==data）。
+ */
+size_t p4_bitmap_pext(const uint8_t *data, const uint8_t *mask,
+                      uint8_t *out, size_t nbits);
+
 #endif

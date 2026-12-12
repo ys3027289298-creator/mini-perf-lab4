@@ -1,4 +1,5 @@
 #include "perf4.h"
+#include <stdlib.h>
 #include <string.h>
 
 unsigned p4_popcount(uint32_t x) {
@@ -421,4 +422,180 @@ unsigned p4_popcount64(uint64_t x) {
     unsigned c = 0;
     for (int i = 0; i < 64; i++) if (x & (1ull << i)) c++;
     return c;
+}
+
+/* ================= 位图 PEXT 压缩 ================= */
+
+#if defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+
+__attribute__((target("bmi2")))
+static uint64_t pext64_hw(uint64_t x, uint64_t m) {
+    return _pext_u64(x, m);
+}
+static int has_bmi2(void) { return __builtin_cpu_supports("bmi2"); }
+#else
+static uint64_t pext64_hw(uint64_t x, uint64_t m) { (void)x; (void)m; return 0; }
+static int has_bmi2(void) { return 0; }
+#endif
+
+/* PEXT 查找表（软件路径与尾块共用）：
+ *   pext_cnt[m]       = popcount(m)
+ *   pext_val[m*256+d] = 把 d 中 m 为 1 的位按 LSB 顺序压紧后的 8 位结果
+ * 64K 项、首次调用一次性建好，之后全程 L1 命中。 */
+static uint8_t pext_val[256 * 256];
+static uint8_t pext_cnt[256];
+static int pext_tables_ready = 0;
+static void pext_init_tables(void) {
+    if (pext_tables_ready) return;
+    for (unsigned m = 0; m < 256; m++) {
+        unsigned k = 0;
+        for (unsigned i = 0; i < 8; i++)
+            if (m & (1u << i)) k++;
+        pext_cnt[m] = (uint8_t)k;
+        for (unsigned d = 0; d < 256; d++) {
+            uint8_t v = 0;
+            unsigned c = 0;
+            for (unsigned i = 0; i < 8; i++)
+                if (m & (1u << i)) { v |= (uint8_t)(((d >> i) & 1u) << c); c++; }
+            pext_val[m * 256 + d] = v;
+        }
+    }
+    pext_tables_ready = 1;
+}
+
+/* 流式落盘：把宽度 c(0..64) 的值 p 写到 out 的第 obit 位（LSB 顺序）。
+ * 最多触达两个 8 字节字；用读-改-写保证同字节内其余位不被破坏。
+ * 拼接必须在 128 位里做：sh+c 可达 127，纯 64 位移位会触发 UB。
+ * 调用方负责保证写出范围在缓冲内。 */
+static inline void emit_bits(uint8_t *out, size_t obit, uint64_t p, unsigned c) {
+    if (c == 0) return;
+    size_t byte = obit >> 3;
+    unsigned sh = (unsigned)(obit & 7u);
+    unsigned __int128 v = (unsigned __int128)p << sh;
+    uint64_t lo = (uint64_t)v;
+    uint64_t hi = (uint64_t)(v >> 64);
+    uint64_t old0, old1 = 0;
+    memcpy(&old0, out + byte, 8);
+    if (hi) memcpy(&old1, out + byte + 8, 8);
+    old0 |= lo;
+    old1 |= hi;
+    memcpy(out + byte, &old0, 8);
+    if (hi) memcpy(out + byte + 8, &old1, 8);
+}
+
+/* 逐位安全落盘：只碰 (obit..obit+c-1) 实际覆盖到的字节，绝不越界，
+ * 供输入末端的不足 64 位尾块使用。 */
+static inline void emit_bits_safe(uint8_t *out, size_t obit,
+                                  uint64_t p, unsigned c) {
+    for (unsigned i = 0; i < c; i++)
+        if (p & (1ull << i))
+            out[(obit + i) >> 3] |= (uint8_t)(1u << ((obit + i) & 7u));
+}
+
+/* 软件回退：逐字节查表，全部走安全落盘，天然兼容任意长度与 in-place。 */
+static size_t pext_soft(const uint8_t *data, const uint8_t *mask,
+                        uint8_t *out, size_t nbits) {
+    size_t bytes = (nbits + 7) / 8;
+    memset(out, 0, bytes);
+
+    size_t obit = 0;
+    size_t ones = 0;
+    unsigned tail = (unsigned)(nbits & 7u);
+    uint8_t valid = tail ? (uint8_t)((1u << tail) - 1u) : 0xFFu;
+
+    for (size_t i = 0; i < bytes; i++) {
+        uint8_t mb = (i + 1 == bytes && tail) ? (uint8_t)(mask[i] & valid)
+                                              : mask[i];
+        uint8_t db = (i + 1 == bytes && tail) ? (uint8_t)(data[i] & valid)
+                                              : data[i];
+        unsigned c = pext_cnt[mb];
+        emit_bits_safe(out, obit, pext_val[mb * 256u + db], c);
+        obit += c;
+        ones += c;
+    }
+    return ones;
+}
+
+/* 硬件快速路径：完整 64 位块走 BMI2 pext + 8 字节流式写；
+ * 末尾不足 64 位的尾块逐字节查表、安全落盘。 */
+static size_t pext_fast(const uint8_t *data, const uint8_t *mask,
+                        uint8_t *out, size_t nbits) {
+    size_t bytes = (nbits + 7) / 8;
+    memset(out, 0, bytes);
+
+    size_t full = nbits / 64;          /* 完整 64 位块数 */
+    size_t obit = 0;
+    size_t ones = 0;
+
+    for (size_t w = 0; w < full; w++) {
+        uint64_t d, m;
+        size_t off = w * 8;
+        memcpy(&d, data + off, 8);
+        memcpy(&m, mask + off, 8);
+        unsigned c = (unsigned)__builtin_popcountll(m);
+        /* 界内保证：本块写出的最高位 < obit+64 <= (w+1)*64，
+         * 对应字节 <= (w+1)*8-1 < full*8 <= bytes。 */
+        emit_bits(out, obit, pext64_hw(d, m), c);
+        obit += c;
+        ones += c;
+    }
+    /* 尾块：剩余 0..63 位。先把尾字节读进来并按有效位截断，
+     * 再逐字节查表、安全落盘（绝不读入有效范围之外的位）。 */
+    size_t tail = nbits - full * 64;
+    if (tail) {
+        size_t base = full * 8;
+        unsigned tb = (unsigned)((tail + 7) / 8);
+        unsigned rem = (unsigned)(tail & 7u);
+        for (unsigned j = 0; j < tb; j++) {
+            uint8_t mb = mask[base + j];
+            uint8_t db = data[base + j];
+            if (j + 1 == tb && rem) {        /* 最后一个部分字节：截掉无效位 */
+                uint8_t valid = (uint8_t)((1u << rem) - 1u);
+                mb &= valid;
+                db &= valid;
+            }
+            unsigned c = pext_cnt[mb];
+            emit_bits_safe(out, obit, pext_val[mb * 256u + db], c);
+            obit += c;
+            ones += c;
+        }
+    }
+    return ones;
+}
+
+/* 判断 [p, p+len) 与输出缓冲 [out, out+len) 是否重叠 */
+static int overlaps(const uint8_t *p, const uint8_t *out, size_t len) {
+    return p < out + len && out < p + len;
+}
+
+size_t p4_bitmap_pext(const uint8_t *data, const uint8_t *mask,
+                      uint8_t *out, size_t nbits) {
+    if (nbits == 0) return 0;
+    pext_init_tables();
+
+    size_t bytes = (nbits + 7) / 8;
+    int alias_d = overlaps(data, out, bytes);
+    int alias_m = overlaps(mask, out, bytes);
+
+    /* 无别名：直接走，零额外开销 */
+    if (!alias_d && !alias_m) {
+        if (has_bmi2()) return pext_fast(data, mask, out, nbits);
+        return pext_soft(data, mask, out, nbits);
+    }
+
+    /* 有别名：复制受影响的输入，输出先进临时缓冲，完成后拷回 out */
+    uint8_t *dbuf = NULL, *mbuf = NULL, *obuf = NULL;
+    if (alias_d) { dbuf = (uint8_t *)malloc(bytes); if (!dbuf) return 0; memcpy(dbuf, data, bytes); }
+    if (alias_m) { mbuf = (uint8_t *)malloc(bytes); if (!mbuf) { free(dbuf); return 0; } memcpy(mbuf, mask, bytes); }
+    obuf = (uint8_t *)malloc(bytes);
+    if (!obuf) { free(dbuf); free(mbuf); return 0; }
+
+    const uint8_t *d2 = alias_d ? dbuf : data;
+    const uint8_t *m2 = alias_m ? mbuf : mask;
+    size_t ones = has_bmi2() ? pext_fast(d2, m2, obuf, nbits)
+                             : pext_soft(d2, m2, obuf, nbits);
+    memcpy(out, obuf, bytes);
+    free(dbuf); free(mbuf); free(obuf);
+    return ones;
 }
