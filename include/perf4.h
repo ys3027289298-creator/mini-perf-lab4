@@ -3,6 +3,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/*
+ * 不大于 x 的最大二次幂（floor power of two）热核心，O(1)。
+ * 约定：x == 0 -> 0；x 本身是二次幂 -> x；其余 -> 小于 x 的最近二次幂
+ * （63 -> 32，64 -> 64）。走前导零硬件指令（gcc/clang 的 __builtin_clz，
+ * 无 -march 时编译器落成 bsr，结果一致）；x==0 单独处理，避免 clz(0) 未定义。
+ * 放在头文件里是为了让紧循环里的每次求值内联成几条指令，满足
+ * “单次 <= 1 ns、一千万次 <= 10 ms”的吞吐预算；导出的 p4_bit_floor 是同一核心的 ABI 包装。
+ */
+static inline uint32_t p4_floor_pow2_u32(uint32_t x) {
+    if (x == 0u) return 0u;
+    return 1u << (31u - (unsigned)__builtin_clz(x));
+}
+
 unsigned p4_popcount(uint32_t x);
 unsigned p4_clz(uint32_t x);
 unsigned p4_ctz(uint32_t x);
@@ -43,6 +56,18 @@ unsigned p4_next_set(uint32_t x, unsigned from);
 unsigned p4_prev_set(uint32_t x, unsigned from);
 uint32_t p4_bit_floor(uint32_t x);
 uint32_t p4_bit_ceil(uint32_t x);
+
+/*
+ * 带失败约定的有符号入口：给定值来自上游配置，可能是负数。
+ * 成功（x >= 0）返回 0，并把不大于 x 的最大二次幂写入 *out：
+ *   x == 0 -> *out = 0；x == 1 -> *out = 1；x 为二次幂 -> *out = x；
+ *   支持整个 int64 非负域（最大结果 2^62）。
+ * x < 0 时返回 -1 表示失败，*out 不改写；out == NULL 返回 -2。
+ */
+int      p4_floor_pow2(int64_t x, uint64_t *out);
+
+/* 批量 floor：对 n 个连续 uint32 输入单遍写满 out（in/out 不得别名），返回 n。 */
+size_t   p4_bit_floor_batch(const uint32_t *restrict in, uint32_t *restrict out, size_t n);
 uint32_t p4_spread_bits(uint32_t x);
 uint32_t p4_compress_bits(uint32_t x);
 

@@ -211,11 +211,25 @@ unsigned p4_prev_set(uint32_t x, unsigned from) {
     return 32;
 }
 
+/* 不大于 x 的最大二次幂。旧实现是逐档移位循环（最坏 32 次迭代），
+ * 且与 p4_next_pow2（向上取整：63 -> 64）容易混用；这里直接走
+ * 头文件里的前导零核心：63 -> 32、64 -> 64、0 -> 0、1 -> 1。 */
 uint32_t p4_bit_floor(uint32_t x) {
-    if (!x) return 0;
-    uint32_t p = 1;
-    while ((p << 1) <= x && p < 0x80000000u) p <<= 1;
-    return p;
+    return p4_floor_pow2_u32(x);
+}
+
+int p4_floor_pow2(int64_t x, uint64_t *out) {
+    if (out == NULL) return -2;
+    if (x < 0) return -1;              /* 负数：按契约返回失败，不写 *out */
+    uint64_t u = (uint64_t)x;
+    if (u == 0) { *out = 0; return 0; }
+    *out = UINT64_C(1) << (63 - (unsigned)__builtin_clzll(u));
+    return 0;
+}
+
+size_t p4_bit_floor_batch(const uint32_t *restrict in, uint32_t *restrict out, size_t n) {
+    for (size_t i = 0; i < n; i++) out[i] = p4_floor_pow2_u32(in[i]);
+    return n;
 }
 
 uint32_t p4_bit_ceil(uint32_t x) { return x ? p4_next_pow2(x) : 1u; }
